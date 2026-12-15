@@ -1,0 +1,337 @@
+@import 'tailwindcss';
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+/*
+  ---break---
+*/
+@custom-variant dark (&:is(.dark *));
+
+@theme {
+  --container-screen-xl: 75rem;
+  --container-screen-2xl: 83.75rem;
+
+  --shadow-cause-shadow: 0px 4px 17px 0px #00000008;
+
+  --transition-duration-150: 150ms;
+
+  --spacing-8xl: 75rem;
+  --spacing-25: 35.625rem;
+  --spacing-29: 28rem;
+  --spacing-45: 45rem;
+  --spacing-50: 50rem;
+  --spacing-51: 54.375rem;
+  --spacing-85: 21rem;
+  --spacing-94: 22.5rem;
+  --spacing-120: 120rem;
+  --spacing-6_25: 6.25rem;
+  --spacing-70\%: 70%;
+  --spacing-40\%: 40%;
+  --spacing-30\%: 30%;
+  --spacing-80\%: 80%;
+  --spacing-8_5: 8.5rem;
+  --spacing-3_75: 3.75rem;
+
+  --inset-5\%: 5%;
+  --inset-35\%: 35%;
+
+  --z-index-1: 1;
+  --z-index-2: 2;
+  --z-index-999: 999;
+
+  --background-image-start: url('/images/work/bg-start.svg');
+  --background-image-perk: url('/images/perks/perk-bg.png');
+
+  --blur-220: 220px;
+  --blur-400: 400px;
+}
+
+/*
+  ---break---
+*/
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  /* custom */
+  --color-tealGreen: var(--tealGreen);
+  --color-charcoalGray: var(--charcoalGray);
+}
+
+/*
+  ---break---
+*/
+
+:root {
+  --radius: 0.625rem;
+  --background: oklch(11.359% 0.03282 250.77);
+  --foreground: #263238;
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(84.972% 0.12016 146.073);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(75.768% 0.125 198.173);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(88.911% 0.00329 198.79);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(56.165% 0.19591 28.745);
+  --border: oklch(100% 0.00011 271.152 / 0.102);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.646 0.222 41.116);
+  --chart-2: oklch(0.6 0.118 184.704);
+  --chart-3: oklch(0.398 0.07 227.392);
+  --chart-4: oklch(0.828 0.189 84.429);
+  --chart-5: oklch(0.769 0.188 70.08);
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+
+  /* custom */
+  --tealGreen: #477e70;
+  --charcoalGray: #666c78;
+}
+
+/*
+  ---break---
+*/
+
+.dark {
+  --background: oklch(11.359% 0.03282 250.77);
+  --foreground: #263238 --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(84.972% 0.12016 146.073);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(75.768% 0.125 198.173);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(88.911% 0.00329 198.79);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(56.165% 0.19591 28.745);
+  --border: oklch(100% 0.00011 271.152 / 0.102);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.488 0.243 264.376);
+  --chart-2: oklch(0.696 0.17 162.48);
+  --chart-3: oklch(0.769 0.188 70.08);
+  --chart-4: oklch(0.627 0.265 303.9);
+  --chart-5: oklch(0.645 0.246 16.439);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+
+  /* custom */
+  --tealGreen: #477e70;
+  --charcoalGray: #666c78;
+}
+
+/*
+  The default border color has changed to `currentColor` in Tailwind CSS v4,
+  so we've added these compatibility styles to make sure everything still
+  looks the same as it did with Tailwind CSS v3.
+
+  If we ever want to remove these styles, we need to add an explicit border
+  color utility to any element that depends on these defaults.
+*/
+@layer base {
+
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-gray-200, currentColor);
+  }
+}
+
+@layer utilities {
+  .container {
+    @apply w-full max-w-8xl mx-auto py-0 sm:px-7 px-5;
+  }
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+section {
+  @apply bg-background;
+}
+
+.blog-details p,
+.blog-details hr {
+  @apply mb-8;
+}
+
+.blog-details hr {
+  @apply border-border;
+}
+
+.blog-details strong {
+  @apply font-bold dark:text-white;
+}
+
+.blog-details ul {
+  @apply mb-8 list-inside list-disc space-y-3;
+}
+
+.blog-details ol {
+  @apply mb-8 list-inside list-decimal space-y-3;
+}
+
+.blog-details h1 {
+  @apply mb-8 text-3xl font-bold text-foreground dark:text-white sm:text-4xl md:text-[40px] md:leading-[1.28];
+}
+
+.blog-details h2 {
+  @apply mb-8 text-2xl font-bold text-foreground dark:text-white sm:text-3xl md:text-[35px] md:leading-[1.28];
+}
+
+.blog-details h3 {
+  @apply mb-6 text-2xl font-bold dark:text-white sm:text-[28px] sm:leading-[40px];
+}
+
+
+
+/*
+  ---break---
+*/
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+/* ---------- RIP Punch memorial theme ---------- */
+:root {
+  --background: #0b0908;          /* warm night */
+  --foreground: #efe6dc;
+  --primary: #f2a65a;             /* Oran-Mama's fur */
+  --primary-foreground: #1a0f08;
+  --muted: #efe6dc;
+  --border: rgb(255 255 255 / 0.1);
+}
+
+@theme inline {
+  --font-display: var(--font-display), "Yu Mincho", serif;
+}
+
+.font-display { font-variant-numeric: lining-nums; }
+
+::selection { background: var(--primary); color: var(--primary-foreground); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  height: 3.25rem; padding: 0 1.75rem; border-radius: 999px; font-weight: 600;
+  transition: transform .2s ease, background-color .2s ease, color .2s ease, box-shadow .3s ease;
+}
+.btn:hover { transform: translateY(-2px); }
+.btn:active { transform: translateY(1px) scale(.98); }
+.btn-solid { background: var(--primary); color: var(--primary-foreground); box-shadow: 0 0 0 0 rgb(242 166 90 / .4); }
+.btn-solid:hover { box-shadow: 0 10px 40px -8px rgb(242 166 90 / .6); }
+.btn-ghost { border: 1px solid rgb(255 255 255 / .2); color: #fff; }
+.btn-ghost:hover { border-color: var(--primary); color: var(--primary); }
+
+/* photos zoom gently inside their frame */
+.photo img { transition: transform .8s cubic-bezier(.22,1,.36,1); }
+.photo:hover img { transform: scale(1.03); }
+
+/* starfield: three layers of tiny lights that breathe slowly */
+.stars, .stars::before, .stars::after { position: absolute; inset: 0; pointer-events: none; }
+.stars {
+  background:
+    radial-gradient(60% 50% at 70% 40%, rgb(242 166 90 / .10), transparent 70%),
+    radial-gradient(1px 1px at 12% 22%, #fff9 50%, transparent 51%),
+    radial-gradient(1px 1px at 33% 78%, #fff7 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 58% 14%, #fffa 50%, transparent 51%),
+    radial-gradient(1px 1px at 81% 62%, #fff8 50%, transparent 51%),
+    radial-gradient(1px 1px at 91% 18%, #fff6 50%, transparent 51%);
+}
+.stars::before, .stars::after {
+  content: ""; background-repeat: repeat;
+  background-image:
+    radial-gradient(1px 1px at 20px 30px, #fff8 50%, transparent 51%),
+    radial-gradient(1px 1px at 140px 90px, #fff6 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 90px 170px, #f2a65acc 50%, transparent 51%),
+    radial-gradient(1px 1px at 200px 220px, #fff7 50%, transparent 51%);
+  background-size: 240px 240px; animation: twinkle 6s ease-in-out infinite alternate;
+}
+.stars::after { background-size: 380px 380px; background-position: 60px 120px; animation-duration: 9s; animation-delay: -3s; }
+.stars-dim { opacity: .5; }
+@keyframes twinkle { from { opacity: .25; } to { opacity: 1; } }
+
+/* warm glow behind the hero photo and the coin */
+.halo {
+  position: absolute; inset: -12%; border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(242 166 90 / .35), rgb(242 166 90 / .08) 60%, transparent);
+  filter: blur(30px); animation: breathe 7s ease-in-out infinite;
+}
+@keyframes breathe { 50% { opacity: .55; transform: scale(.95); } }
+
+.coin-float { animation: float 6s ease-in-out infinite; }
+@keyframes float { 50% { transform: translateY(-12px) rotate(-6deg); } }
+.coin-spin { animation: sway 8s ease-in-out infinite; }
+.coin-spin:hover { animation-play-state: paused; }
+@keyframes sway { 0%,100% { transform: perspective(900px) rotateY(-22deg) translateY(0); } 50% { transform: perspective(900px) rotateY(22deg) translateY(-10px); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .stars::before, .stars::after, .halo, .coin-float, .coin-spin { animation: none; }
+  .photo img, .btn { transition: none; }
+  html { scroll-behavior: auto; }
+}

@@ -1,0 +1,10 @@
+node_modules/
+artifacts/
+cache/
+types/
+coverage/
+ignition/deployments/chain-31337/
+.env*
+web/node_modules/
+web/.next/
+web/out/
