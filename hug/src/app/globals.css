@@ -33,3 +33,5 @@ button.btn.ghost { background: transparent; color: var(--fg); border: 1px solid 
 ul.held { list-style: none; padding: 0; display: grid; gap: 6px; }
 footer { font-size: 13px; }
 footer a { color: var(--dim); }
+button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--fg); text-decoration: underline; cursor: pointer; }
+footer { display: grid; gap: 10px; max-width: 46ch; }

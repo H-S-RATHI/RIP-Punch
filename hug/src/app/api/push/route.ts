@@ -1,5 +1,6 @@
 /* POST { uid, sub } → remember this browser's push subscription, so we can say "someone held on with you". */
-import { redis, READY, MONTH, UUID } from "@/lib/redis";
+import { READY, UUID } from "../../../lib/redis.ts";
+import { remember } from "../../../lib/push.ts";
 
 export async function POST(req: Request) {
   if (!READY) return Response.json({ error: "not open" }, { status: 503 });
@@ -10,7 +11,6 @@ export async function POST(req: Request) {
     typeof sub.keys?.p256dh === "string" && sub.keys.p256dh.length < 200 &&
     typeof sub.keys?.auth === "string" && sub.keys.auth.length < 100;
   if (!ok) return Response.json({ error: "bad subscription" }, { status: 400 });
-  const clean = { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } };
-  await redis(["SET", `push:${uid}`, JSON.stringify(clean), "EX", MONTH]);
+  await remember(uid, { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
   return Response.json({ ok: true });
 }

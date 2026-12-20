@@ -1,37 +1,83 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { PublicEcho, HeldBy } from "./api/hold/route";
+import type { PublicEcho, HeldBy, Place } from "./api/hold/route";
 
 const MIN_MS = 1000;
 const SLACK_MS = 300; // same tolerance as the server
+const POLL_MS = 20000; // live updates while the page is open; each check costs 2 database commands
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 const MEMORIAL = "https://rip-punch.vercel.app/";
 
 const fmt = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const flag = (cc: string) => (/^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
-const where = (p: { city: string; country: string }) => `${p.city === "somewhere" ? "somewhere in the world" : p.city} ${flag(p.country)}`.trim();
-
-function myId() {
-  let id = localStorage.getItem("uid");
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem("uid", id); }
-  return id;
-}
-
+const where = (p: Place) => `${p.city === "somewhere" ? "somewhere in the world" : p.city} ${flag(p.country)}`.trim();
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
 };
+
+/* "You" = a random id kept in this browser. Opening /#me=<id> makes another device count as you too. */
+function myId(): [string, boolean] {
+  const m = location.hash.match(/^#me=([0-9a-f-]{36})$/i);
+  if (m) {
+    localStorage.setItem("uid", m[1]);
+    history.replaceState(null, "", location.pathname); // so the private link never gets shared by accident
+    return [m[1], true];
+  }
+  let id = localStorage.getItem("uid");
+  if (!id) { id = crypto.randomUUID(); localStorage.setItem("uid", id); }
+  return [id, false];
+}
+
+/* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile hotspots).
+   Safe for saving a hold: the server saves each holdId once. */
+async function call(url: string, init?: RequestInit, tries = 3): Promise<Response | null> {
+  for (let i = 0; i < tries; i++) {
+    try { return await fetch(url, { ...init, signal: AbortSignal.timeout?.(8000) }); } catch { /* try again */ }
+  }
+  return null;
+}
+
+/* Where you are: the browser's position → a town name from a free lookup. Coordinates are rounded to ~1 km
+   for the lookup and then dropped; only the town name is kept (for a day, so holds made right away have it). */
+type LocateResult = Place | "denied" | "unavailable";
+function cachedPlace(): Place | null {
+  try {
+    const p = JSON.parse(localStorage.getItem("place") ?? "null");
+    return p && Date.now() - p.at < 86400000 ? { city: p.city, country: p.country } : null;
+  } catch { return null; }
+}
+function locate(): Promise<LocateResult> {
+  return new Promise((done) => {
+    if (!navigator.geolocation) return done("unavailable");
+    navigator.geolocation.getCurrentPosition(
+      async ({ coords: c }) => {
+        // a computer with no GPS/Wi-Fi location only guesses from the internet connection: no better than ours
+        if (c.accuracy > 20000) return done("unavailable");
+        const r = await call(`https://api-bdc.io/data/reverse-geocode-client?latitude=${c.latitude.toFixed(2)}&longitude=${c.longitude.toFixed(2)}&localityLanguage=en`, undefined, 2);
+        const d = await r?.json().catch(() => null);
+        const city = d?.city || d?.locality;
+        if (!city) return done("unavailable");
+        localStorage.setItem("place", JSON.stringify({ city, country: d.countryCode ?? "", at: Date.now() }));
+        done({ city, country: d.countryCode ?? "" });
+      },
+      (e) => done(e.code === e.PERMISSION_DENIED ? "denied" : "unavailable"),
+      { timeout: 20000, maximumAge: 10 * 60 * 1000 },
+    );
+  });
+}
 
 /* Push: register the service worker, subscribe, and give the server this browser's address. */
 async function subscribe(uid: string) {
   const reg = await navigator.serviceWorker.register("/sw.js");
   await navigator.serviceWorker.ready;
   const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: VAPID }));
-  await fetch("/api/push", { method: "POST", body: JSON.stringify({ uid, sub: sub.toJSON() }) });
+  await call("/api/push", { method: "POST", body: JSON.stringify({ uid, sub: sub.toJSON() }) });
 }
 const canPush = () => Boolean(VAPID) && typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 type Done = { ms: number; echo: PublicEcho | null };
+type Data = { total: number; heldBy: HeldBy[]; echo?: PublicEcho | null; you?: Place };
 
 export default function Home() {
   const [uid, setUid] = useState("");
@@ -39,60 +85,82 @@ export default function Home() {
   const [total, setTotal] = useState(0);
   const [news, setNews] = useState<HeldBy[]>([]);
   const [closed, setClosed] = useState(false);
+  const [offline, setOffline] = useState(false);
   const [holding, setHolding] = useState(false);
   const [ms, setMs] = useState(0);
   const [done, setDone] = useState<Done | null>(null);
   const [note, setNote] = useState("");
-  const [geo, setGeo] = useState<{ city: string; country: string } | null>(null);
-  const [geoOff, setGeoOff] = useState(false);
+  const [geo, setGeo] = useState<Place | null>(null); // your town, from your device's location
+  const [geoState, setGeoState] = useState<"" | "denied" | "unavailable">("");
+  const [you, setYou] = useState<Place | null>(null); // the server's rough guess, from your connection
   const [waiting, setWaiting] = useState(0); // time of your last hold, if no stranger has matched it yet
   const [bell, setBell] = useState<NotificationPermission | "unsupported">("unsupported");
   const start = useRef(0);
   const raf = useRef(0);
+  // refs for values read by timers and by async code after an await (state there would be stale)
+  const echoRef = useRef<PublicEcho | null>(null);
+  const holdingRef = useRef(false);
+  const geoRef = useRef<Place | null>(null);
+  const geoWait = useRef<Promise<unknown>>(Promise.resolve());
 
-  const load = async (id: string) => {
-    const r = await fetch(`/api/hold?uid=${id}`).catch(() => null);
-    if (!r?.ok) return setClosed(true);
-    const d = (await r.json()) as { echo: PublicEcho | null; total: number; heldBy: HeldBy[] };
-    setEcho(d.echo); setTotal(d.total);
-    // "since your last visit": only show strangers you haven't seen yet
+  /* live = a background check while the page is open: cheap (no new stranger unless you have none) and silent on errors */
+  const load = async (id: string, live = false) => {
+    const lite = live && echoRef.current !== null;
+    const r = await call(`/api/hold?uid=${id}${lite ? "&lite=1" : ""}`, undefined, live ? 1 : 3);
+    if (r?.status === 503) return setClosed(true);
+    if (!r?.ok) { if (!live) setOffline(true); return; }
+    const d = (await r.json()) as Data;
+    setOffline(false);
+    setTotal(d.total);
+    if (d.you) setYou(d.you);
+    if (!lite) { echoRef.current = d.echo ?? null; setEcho(d.echo ?? null); }
+    // strangers who held on with you that this device hasn't shown yet
     const seen = Number(localStorage.getItem("seen") ?? 0);
-    setNews(d.heldBy.filter((h) => h.at > seen));
-    localStorage.setItem("seen", String(Date.now()));
-    const last = Number(localStorage.getItem("lastHold") ?? 0);
-    setWaiting(last && !d.heldBy.some((h) => h.at > last) ? last : 0);
+    const fresh = d.heldBy.filter((h) => h.at > seen);
+    if (fresh.length) {
+      localStorage.setItem("seen", String(Math.max(...fresh.map((h) => h.at))));
+      setNews((n) => (live ? [...fresh, ...n] : fresh));
+      setWaiting(0);
+    } else if (!live) {
+      const last = Number(localStorage.getItem("lastHold") ?? 0);
+      setWaiting(last && !d.heldBy.some((h) => h.at > last) ? last : 0);
+    }
   };
+
   useEffect(() => {
-    const id = myId(); setUid(id); load(id);
+    const [id, linked] = myId();
+    setUid(id); load(id);
+    if (linked) setNote("✓ Linked. This device now counts as you, so your own holds won't show up here.");
     if (canPush()) {
       setBell(Notification.permission);
       if (Notification.permission === "granted") subscribe(id).catch(() => {}); // keep the server's copy fresh
     }
+    // live updates: check every few seconds while the page is on screen, and right away when you come back to it
+    const tick = () => { if (document.visibilityState === "visible" && !holdingRef.current) load(id, true); };
+    const t = setInterval(tick, POLL_MS);
+    document.addEventListener("visibilitychange", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
   }, []);
+
+  /* Ask for location on every visit until it's allowed (once allowed, the browser stops asking). */
+  useEffect(() => {
+    const cached = cachedPlace();
+    if (cached) { geoRef.current = cached; setGeo(cached); }
+    geoWait.current = locate().then((g) => {
+      if (typeof g === "string") setGeoState(g);
+      else { geoRef.current = g; setGeo(g); setGeoState(""); }
+    });
+  }, []);
+
   const askBell = async () => {
     const perm = await Notification.requestPermission();
     setBell(perm);
     if (perm === "granted") await subscribe(uid).catch(() => setNote("Couldn't turn on notifications. Try again later."));
   };
 
-  /* Ask for location on every visit until it's allowed (once allowed, the browser stops asking).
-     Only the city name leaves this page: coordinates are rounded to ~1 km for the free city lookup, then dropped. */
-  useEffect(() => {
-    navigator.geolocation?.getCurrentPosition(
-      async ({ coords: c }) => {
-        setGeoOff(false);
-        const r = await fetch(`https://api-bdc.io/data/reverse-geocode-client?latitude=${c.latitude.toFixed(2)}&longitude=${c.longitude.toFixed(2)}&localityLanguage=en`).catch(() => null);
-        const d = await r?.json().catch(() => null);
-        const city = d?.city || d?.locality;
-        if (city) setGeo({ city, country: d.countryCode ?? "" });
-      },
-      (e) => setGeoOff(e.code === e.PERMISSION_DENIED),
-      { timeout: 15000, maximumAge: 10 * 60 * 1000 },
-    );
-  }, []);
-
   const press = () => {
     if (holding || closed || done) return;
+    holdingRef.current = true;
     setHolding(true); setNote(""); setNews([]); setWaiting(0);
     start.current = performance.now();
     let buzzed = false;
@@ -107,6 +175,7 @@ export default function Home() {
   const release = async () => {
     if (!holding) return;
     cancelAnimationFrame(raf.current);
+    holdingRef.current = false;
     setHolding(false);
     const held = performance.now() - start.current;
     const need = echo?.ms ?? MIN_MS;
@@ -117,11 +186,22 @@ export default function Home() {
     }
     setMs(held);
     setDone({ ms: held, echo });
-    const r = await fetch("/api/hold", { method: "POST", body: JSON.stringify({ uid, ms: held, echoId: echo?.id, ...geo }) }).catch(() => null);
-    if (r?.ok) { setTotal((t) => t + 1); localStorage.setItem("lastHold", String(Date.now())); }
-    else setNote((await r?.json().catch(() => null))?.error ?? "Your hold couldn't be saved. Check your connection.");
+    setNote("Saving…");
+    // if your location is still being looked up, give it a moment, so strangers see your real town
+    await Promise.race([geoWait.current, new Promise((r) => setTimeout(r, 2500))]);
+    const body = { uid, holdId: crypto.randomUUID(), ms: held, echoId: echo?.id, ...geoRef.current };
+    const r = await call("/api/hold", { method: "POST", body: JSON.stringify(body) });
+    if (r?.ok) {
+      setNote("");
+      setTotal((t) => t + 1);
+      localStorage.setItem("lastHold", String(Date.now()));
+    } else if (!r) {
+      setNote("Your internet is very slow right now, so this hold wasn't saved. Try again in a moment.");
+    } else {
+      setNote((await r.json().catch(() => null))?.error ?? "Something went wrong saving your hold. Please try again.");
+    }
   };
-  const again = () => { setDone(null); setMs(0); load(uid); };
+  const again = () => { setDone(null); setMs(0); setNote(""); load(uid); };
 
   const shareText = done
     ? `I held on for ${fmt(done.ms)}${done.echo ? ` with a stranger in ${where(done.echo)}` : ""} 🧡 #HangInTherePunch`
@@ -132,6 +212,14 @@ export default function Home() {
       if (navigator.share) await navigator.share(data);
       else { await navigator.clipboard.writeText(`${shareText} ${location.origin}`); setNote("Copied. Paste it anywhere."); }
     } catch { /* share sheet closed */ }
+  };
+  const linkDevice = async () => {
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/#me=${uid}`);
+      setNote("Link copied. Send it to yourself (for example on WhatsApp) and open it on your other device. Don't share it with anyone else: whoever opens it counts as you.");
+    } catch {
+      setNote("Couldn't copy the link. Try again.");
+    }
   };
 
   const target = echo?.ms ?? 0;
@@ -147,16 +235,19 @@ export default function Home() {
       : echo
         ? `Someone in ${where(echo)} held on for ${fmt(echo.ms)}. Press and hold just as long.`
         : "Press and hold.";
+  const me = geo ?? you;
 
   return (
     <main>
       <h1>Hold On</h1>
 
-      {news.length > 0 && !holding && !done && (
+      {offline && <p className="card small">Can't reach Hold On. Check your internet. We'll keep trying.</p>}
+
+      {news.length > 0 && !holding && (
         <div className="card" aria-live="polite">
-          <p><b>{news.length === 1 ? "A stranger" : `${news.length} strangers`} held on with you</b></p>
+          <p><b>{news.length === 1 ? "A stranger" : `${news.length} strangers`} held on with you 🧡</b></p>
           <ul className="held dim small">
-            {news.slice(0, 5).map((h) => <li key={h.at}>{where(h)} · {fmt(h.ms)}</li>)}
+            {news.slice(0, 5).map((h) => <li key={`${h.at}-${h.city}`}>{where(h)} · {fmt(h.ms)} · {ago(h.at)}</li>)}
           </ul>
         </div>
       )}
@@ -179,10 +270,10 @@ export default function Home() {
                 {bell === "granted"
                   ? "We'll send you a notification when a stranger holds on with yours."
                   : bell === "denied"
-                    ? "Notifications are blocked. Tap the 🔒 next to the address bar to allow them. We'll still show you here next time."
+                    ? "Notifications are blocked. Tap the 🔒 next to the address bar to allow them. We'll still show you here."
                     : /iPhone|iPad/.test(navigator.userAgent)
                       ? "On iPhone: tap Share → Add to Home Screen, open Hold On from there, and you can turn on notifications."
-                      : "We'll show you who held on with yours next time you visit."}
+                      : "Keep this page open: we'll show you here when someone holds on with yours."}
               </p>
             )}
           </div>
@@ -212,17 +303,27 @@ export default function Home() {
       )}
 
       <p className="status" aria-live="polite">{status}</p>
-      {note && <p className="dim small" role="status">{note}</p>}
+      {note && <p className="dim small" role="status" style={{ maxWidth: "40ch" }}>{note}</p>}
       {total > 0 && <p className="dim small">{total.toLocaleString()} {total === 1 ? "hold" : "holds"} so far, all over the world</p>}
 
-      {geoOff && (
-        <p className="dim small" style={{ maxWidth: "34ch" }}>
-          Location is off, so strangers see a rough city. Tap the 🔒 next to the address bar → Location → Allow, then reload.
+      {me && me.city !== "somewhere" && (
+        <p className="dim small">
+          📍 Strangers will see you in {where(me)}{geo ? "" : " (a rough guess from your internet connection)"}
+        </p>
+      )}
+      {!geo && geoState && (
+        <p className="dim small" style={{ maxWidth: "40ch" }}>
+          {geoState === "denied"
+            ? "Location is blocked. Tap the 🔒 next to the address bar → Location → Allow, then reload."
+            : "Couldn't find your exact location. Turn on Location in your phone's settings, or on Windows: Settings → Privacy & security → Location."}
         </p>
       )}
 
       <footer className="dim">
-        In memory of Punch, the little monkey who never let go. <a href={MEMORIAL}>Read his story</a>
+        <p className="small">
+          Using Hold On on another phone or computer too? <button className="link" onClick={linkDevice}>Link it</button> so your own holds don't show up there.
+        </p>
+        <p>In memory of Punch, the little monkey who never let go. <a href={MEMORIAL}>Read his story</a></p>
       </footer>
     </main>
   );
