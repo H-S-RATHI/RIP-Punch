@@ -73,6 +73,14 @@ test("echo hold flow", async (t) => {
   await post({ uid: D, ms: 4000, city: "<script>", country: "NG" }, "4.4.4.4", "Abuja", "NG");
   const saved = lists.echoes.slice(0, 2).map((x) => JSON.parse(x).city);
   assert.deepEqual(saved, ["Abuja", "Ikeja"], "browser city used, junk city rejected");
+  // holds saved by the old version stored owner:<id> as a bare uid: still saves, still tells the owner
+  const old = crypto.randomUUID(), oldOwner = crypto.randomUUID();
+  kv[`owner:${old}`] = oldOwner;
+  assert.equal((await post({ uid: crypto.randomUUID(), ms: 2000, echoId: old }, "5.5.5.5")).status, 201, "old-format echo");
+  assert.equal(lists[`held:${oldOwner}`].length, 1);
+  // junk in owner: still saves
+  kv[`owner:${old}`] = "{not json";
+  assert.equal((await post({ uid: crypto.randomUUID(), ms: 2000, echoId: old }, "6.6.6.6")).status, 201, "junk owner");
   const a = await get(A);
   assert.deepEqual(a.heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
   assert.equal((await get(B)).heldBy.length, 0);

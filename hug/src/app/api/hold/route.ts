@@ -56,6 +56,13 @@ export async function GET(req: Request) {
   });
 }
 
+/* owner:<id> is JSON {uid, ms}; holds saved before the matching rule stored just the uid */
+const parseOwner = (raw: unknown): { uid: string; ms: number } | null => {
+  if (typeof raw !== "string") return null;
+  if (UUID.test(raw)) return { uid: raw, ms: 0 };
+  try { const o = JSON.parse(raw); return typeof o?.uid === "string" ? { uid: o.uid, ms: Number(o.ms) || 0 } : null; } catch { return null; }
+};
+
 /* POST { uid, ms, echoId? } → save your hold as a new echo, and tell the echo's owner you held with them */
 export async function POST(req: Request) {
   if (!READY) return closed();
@@ -68,7 +75,7 @@ export async function POST(req: Request) {
 
   // owner:<echoId> = who made that echo and how long they held
   const [rawOwner] = echoId ? await redis(["GET", `owner:${echoId}`]) : [null];
-  const owner = typeof rawOwner === "string" ? (JSON.parse(rawOwner) as { uid: string; ms: number }) : null;
+  const owner = parseOwner(rawOwner);
   if (owner && ms + SLACK_MS < owner.ms) return bad("You let go too early. Start again.");
 
   const [first] = await redis(["SET", `rl:${ip(req)}`, 1, "EX", 3, "NX"]);
@@ -87,7 +94,8 @@ export async function POST(req: Request) {
     const h = `held:${owner.uid}`;
     await redis(["LPUSH", h, JSON.stringify(note)], ["LTRIM", h, 0, 49], ["EXPIRE", h, MONTH]);
     const town = where.city === "somewhere" ? "somewhere in the world" : where.city;
-    await notify(owner.uid, "Someone held on with you 🧡", `A stranger in ${town} matched your hold.`);
+    // a failed notification must never lose the hold itself
+    await notify(owner.uid, "Someone held on with you 🧡", `A stranger in ${town} matched your hold.`).catch(() => {});
   }
   return Response.json({ ok: true }, { status: 201 });
 }
