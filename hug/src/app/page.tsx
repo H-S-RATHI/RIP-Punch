@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PublicEcho, HeldBy } from "./api/hold/route";
 
 const MIN_MS = 3000;
-const MEMORIAL = process.env.NEXT_PUBLIC_MEMORIAL_URL;
+const MEMORIAL = "https://rip-punch.vercel.app/";
 
 const fmt = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
 const flag = (cc: string) => (/^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
@@ -134,7 +134,7 @@ export default function Home() {
       {total > 0 && <p className="dim small">{total.toLocaleString()} {total === 1 ? "hold" : "holds"} so far, all over the world</p>}
 
       <footer className="dim">
-        In memory of Punch, the little monkey who never let go.{MEMORIAL && <> <a href={MEMORIAL}>His story</a></>}
+        In memory of Punch, the little monkey who never let go. <a href={MEMORIAL}>Read his story</a>
       </footer>
     </main>
   );

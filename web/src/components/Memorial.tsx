@@ -246,7 +246,11 @@ export function Remember() {
         <p className="text-white/70 text-lg max-w-xl">
           You were small, and you were left alone, and you kept going anyway. Sleep well with Oran-Mama.
         </p>
-        <button onClick={share} className="btn btn-solid">{shared ? "Link copied" : "Share his story"}</button>
+        <div className="flex flex-col sm:flex-row gap-4 justify-center">
+          <a href="https://punch-hold-on.vercel.app/" className="btn btn-solid">Hold on with a stranger</a>
+          <button onClick={share} className="btn btn-ghost">{shared ? "Link copied" : "Share his story"}</button>
+        </div>
+        <p className="text-white/50 text-sm max-w-md">Hold On: press and hold, together with someone somewhere in the world who held on before you.</p>
       </div>
     </section>
   );

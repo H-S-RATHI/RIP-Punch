@@ -6,4 +6,5 @@ export const headerData: HeaderItem[] = [
   { label: "PUNCH coin", href: "/#token" },
   { label: "Send & burn", href: "/#burn" },
   { label: "Remember", href: "/#remember" },
+  { label: "Hold On", href: "https://punch-hold-on.vercel.app/" },
 ];
