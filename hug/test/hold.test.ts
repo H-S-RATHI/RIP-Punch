@@ -81,6 +81,9 @@ test("echo hold flow", async (t) => {
   // junk in owner: still saves
   kv[`owner:${old}`] = "{not json";
   assert.equal((await post({ uid: crypto.randomUUID(), ms: 2000, echoId: old }, "6.6.6.6")).status, 201, "junk owner");
+  // an over-long echo (saved before the 5-minute cap) is never served
+  lists.echoes = [JSON.stringify({ id: crypto.randomUUID(), uid: crypto.randomUUID(), city: "Huge", country: "IN", ms: 3600000, at: 1 })];
+  for (let i = 0; i < 5; i++) assert.equal((await get(crypto.randomUUID())).echo, null, "1-hour echo skipped");
   const a = await get(A);
   assert.deepEqual(a.heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
   assert.equal((await get(B)).heldBy.length, 0);

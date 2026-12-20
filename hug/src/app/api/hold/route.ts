@@ -8,7 +8,8 @@ import { redis, READY, MONTH, UUID } from "../../../lib/redis.ts";
 import { notify } from "../../../lib/push.ts";
 
 const KEEP = 1000; // ponytail: random pick from the newest 1000 echoes; weight by region/time if it feels samey
-const MIN_MS = 1000, MAX_MS = 60 * 60 * 1000;
+const MIN_MS = 1000;
+const MAX_MS = 5 * 60 * 1000; // longest challenge a stranger can be asked to match; longer holds are saved as 5:00
 const SLACK_MS = 300; // tolerance for timer/network jitter when matching a stranger's time
 
 /* net = short hash of the IP, so your other devices/browsers on the same connection count as you too */
@@ -47,7 +48,7 @@ export async function GET(req: Request) {
   for (let i = 0; i < 3 && Number(len) > 0 && !echo; i++) {
     const [raw] = await redis(["LINDEX", "echoes", Math.floor(Math.random() * Number(len))]);
     const e = raw ? (JSON.parse(raw as string) as Echo) : null;
-    if (e && e.uid !== uid && e.net !== mine) { const { uid: _u, net: _n, ...pub } = e; echo = pub; }
+    if (e && e.uid !== uid && e.net !== mine && e.ms <= MAX_MS) { const { uid: _u, net: _n, ...pub } = e; echo = pub; }
   }
   return Response.json({
     echo,
