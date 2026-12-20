@@ -31,7 +31,8 @@ const get = async (uid: string) => (await GET(new NextRequest(`http://x/api/hold
 const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
   POST(new NextRequest("http://x/api/hold", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, "x-vercel-ip-city": city, "x-vercel-ip-country": country } }));
 
-test("echo hold flow", async () => {
+test("echo hold flow", async (t) => {
+  t.after(() => srv.close());
   assert.equal((await get(A)).echo, null, "empty world has no echo");
   assert.equal((await post({ uid: A, ms: 1000 }, "1.1.1.1")).status, 400, "too short");
   assert.equal((await post({ uid: "nope", ms: 5000 }, "1.1.1.1")).status, 400, "bad uid");
@@ -48,9 +49,14 @@ test("echo hold flow", async () => {
   assert.equal(b.total, 1);
 
   assert.equal((await post({ uid: B, ms: 9000, echoId: b.echo.id }, "2.2.2.2", "Lagos", "NG")).status, 201);
+  // browser-found city wins; junk falls back to the connection's city
+  const C = crypto.randomUUID(), D = crypto.randomUUID();
+  await post({ uid: C, ms: 4000, city: "Ikeja", country: "NG" }, "3.3.3.3", "Lagos", "NG");
+  await post({ uid: D, ms: 4000, city: "<script>", country: "NG" }, "4.4.4.4", "Abuja", "NG");
+  const saved = lists.echoes.slice(0, 2).map((x) => JSON.parse(x).city);
+  assert.deepEqual(saved, ["Abuja", "Ikeja"], "browser city used, junk city rejected");
   const a = await get(A);
   assert.deepEqual(a.heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
   assert.equal(a.echo.city, "Lagos");
   assert.equal((await get(B)).heldBy.length, 0);
-  srv.close();
 });

@@ -27,6 +27,8 @@ export default function Home() {
   const [ms, setMs] = useState(0);
   const [done, setDone] = useState<Done | null>(null);
   const [note, setNote] = useState("");
+  const [geo, setGeo] = useState<{ city: string; country: string } | null>(null);
+  const [geoOff, setGeoOff] = useState(false);
   const start = useRef(0);
   const raf = useRef(0);
 
@@ -41,6 +43,22 @@ export default function Home() {
     localStorage.setItem("seen", String(Date.now()));
   };
   useEffect(() => { const id = myId(); setUid(id); load(id); }, []);
+
+  /* Ask for location on every visit until it's allowed (once allowed, the browser stops asking).
+     Only the city name leaves this page: coordinates are rounded to ~1 km for the free city lookup, then dropped. */
+  useEffect(() => {
+    navigator.geolocation?.getCurrentPosition(
+      async ({ coords: c }) => {
+        setGeoOff(false);
+        const r = await fetch(`https://api-bdc.io/data/reverse-geocode-client?latitude=${c.latitude.toFixed(2)}&longitude=${c.longitude.toFixed(2)}&localityLanguage=en`).catch(() => null);
+        const d = await r?.json().catch(() => null);
+        const city = d?.city || d?.locality;
+        if (city) setGeo({ city, country: d.countryCode ?? "" });
+      },
+      (e) => setGeoOff(e.code === e.PERMISSION_DENIED),
+      { timeout: 15000, maximumAge: 10 * 60 * 1000 },
+    );
+  }, []);
 
   const press = () => {
     if (holding || closed || done) return;
@@ -57,7 +75,7 @@ export default function Home() {
     setMs(held);
     if (held < MIN_MS) return setNote("Hold on a little longer. At least 3 seconds.");
     setDone({ ms: held, echo });
-    const r = await fetch("/api/hold", { method: "POST", body: JSON.stringify({ uid, ms: held, echoId: echo?.id }) }).catch(() => null);
+    const r = await fetch("/api/hold", { method: "POST", body: JSON.stringify({ uid, ms: held, echoId: echo?.id, ...geo }) }).catch(() => null);
     if (r?.ok) setTotal((t) => t + 1);
     else setNote("Your hold couldn't be saved. Check your connection.");
   };
@@ -132,6 +150,12 @@ export default function Home() {
       <p className="status" aria-live="polite">{status}</p>
       {note && <p className="dim small" role="status">{note}</p>}
       {total > 0 && <p className="dim small">{total.toLocaleString()} {total === 1 ? "hold" : "holds"} so far, all over the world</p>}
+
+      {geoOff && (
+        <p className="dim small" style={{ maxWidth: "34ch" }}>
+          Location is off, so strangers see a rough city. Tap the 🔒 next to the address bar → Location → Allow, then reload.
+        </p>
+      )}
 
       <footer className="dim">
         In memory of Punch, the little monkey who never let go. <a href={MEMORIAL}>Read his story</a>

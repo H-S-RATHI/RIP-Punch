@@ -35,6 +35,12 @@ const place = (req: Request) => ({
   city: decodeURIComponent(req.headers.get("x-vercel-ip-city") ?? "").slice(0, 60) || "somewhere",
   country: (req.headers.get("x-vercel-ip-country") ?? "").slice(0, 2),
 });
+/* city the browser found (when location is allowed); anything odd falls back to the connection's city */
+const placeFrom = (req: Request, body: { city?: unknown; country?: unknown }) => {
+  const city = typeof body.city === "string" ? body.city.normalize().trim() : "";
+  const country = typeof body.country === "string" ? body.country : "";
+  return /^[\p{L}\p{M} .'’-]{1,60}$/u.test(city) && /^[A-Z]{2}$/.test(country) ? { city, country } : place(req);
+};
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
 // ponytail: same-IP = same person; people sharing wifi won't meet each other. Fine while the app is small.
 const net = async (req: Request) =>
@@ -75,7 +81,7 @@ export async function POST(req: Request) {
   const [first] = await redis(["SET", `rl:${ip(req)}`, 1, "EX", 3, "NX"]);
   if (first !== "OK") return bad("Slow down a little.", 429);
 
-  const where = place(req);
+  const where = placeFrom(req, body);
   const echo: Echo = { id: crypto.randomUUID(), uid, net: await net(req), ...where, ms: Math.min(ms, MAX_MS), at: Date.now() };
   const [, , , , owner] = await redis(
     ["LPUSH", "echoes", JSON.stringify(echo)],
