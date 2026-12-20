@@ -10,3 +10,5 @@ web/.next/
 web/out/
 web/next-env.d.ts
 *.tsbuildinfo
+hug/.next/
+hug/next-env.d.ts

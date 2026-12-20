@@ -1,0 +1,53 @@
+/* Echo Hold API check against an in-memory fake of Upstash's REST pipeline. Run: pnpm test */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+
+const kv: Record<string, string> = {}, lists: Record<string, string[]> = {};
+const run = ([c, ...a]: (string | number)[]): unknown => {
+  const k = String(a[0]);
+  switch (String(c).toUpperCase()) {
+    case "SET": if (a.includes("NX") && k in kv) return null; kv[k] = String(a[1]); return "OK";
+    case "GET": return kv[k] ?? null;
+    case "INCR": return (kv[k] = String(Number(kv[k] ?? 0) + 1)), Number(kv[k]);
+    case "EXPIRE": return 1;
+    case "LPUSH": (lists[k] ??= []).unshift(String(a[1])); return lists[k].length;
+    case "LTRIM": lists[k] = (lists[k] ?? []).slice(Number(a[1]), Number(a[2]) + 1); return "OK";
+    case "LRANGE": return (lists[k] ?? []).slice(Number(a[1]), Number(a[2]) + 1);
+    case "LLEN": return (lists[k] ?? []).length;
+    case "LINDEX": return (lists[k] ?? [])[Number(a[1])] ?? null;
+  }
+  throw new Error(`fake redis: ${c}`);
+};
+const srv = createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => r.end(JSON.stringify(JSON.parse(b).map((x: never) => ({ result: run(x) }))))); });
+await new Promise<void>((ok) => srv.listen(0, ok));
+process.env.KV_REST_API_URL = `http://localhost:${(srv.address() as { port: number }).port}`;
+process.env.KV_REST_API_TOKEN = "x";
+const { GET, POST } = await import("../src/app/api/hold/route.ts");
+const NextRequest = Request;
+
+const A = crypto.randomUUID(), B = crypto.randomUUID();
+const get = async (uid: string) => (await GET(new NextRequest(`http://x/api/hold?uid=${uid}`))).json();
+const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
+  POST(new NextRequest("http://x/api/hold", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, "x-vercel-ip-city": city, "x-vercel-ip-country": country } }));
+
+test("echo hold flow", async () => {
+  assert.equal((await get(A)).echo, null, "empty world has no echo");
+  assert.equal((await post({ uid: A, ms: 1000 }, "1.1.1.1")).status, 400, "too short");
+  assert.equal((await post({ uid: "nope", ms: 5000 }, "1.1.1.1")).status, 400, "bad uid");
+  assert.equal((await post({ uid: A, ms: 5000 }, "1.1.1.1")).status, 201);
+  assert.equal((await post({ uid: A, ms: 5000 }, "1.1.1.1")).status, 429, "rate limited");
+
+  assert.equal((await get(A)).echo, null, "never served your own echo");
+  const b = await get(B);
+  assert.equal(b.echo.city, "Tokyo");
+  assert.equal(b.echo.uid, undefined, "owner uid never leaked");
+  assert.equal(b.total, 1);
+
+  assert.equal((await post({ uid: B, ms: 9000, echoId: b.echo.id }, "2.2.2.2", "Lagos", "NG")).status, 201);
+  const a = await get(A);
+  assert.deepEqual(a.heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
+  assert.equal(a.echo.city, "Lagos");
+  assert.equal((await get(B)).heldBy.length, 0);
+  srv.close();
+});
