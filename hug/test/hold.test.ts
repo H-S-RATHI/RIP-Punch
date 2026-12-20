@@ -35,13 +35,22 @@ await new Promise<void>((ok) => pushSrv.listen(0, ok));
 const { createECDH, randomBytes } = await import("node:crypto");
 const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
 const fakeSub = { endpoint: `http://localhost:${(pushSrv.address() as { port: number }).port}/p`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") } };
-const { GET, POST } = await import("../src/app/api/hold/route.ts");
+const { GET, POST, ipBlock } = await import("../src/app/api/hold/route.ts");
 const NextRequest = Request;
 
 const A = crypto.randomUUID(), B = crypto.randomUUID();
 const get = async (uid: string) => (await GET(new NextRequest(`http://x/api/hold?uid=${uid}`))).json();
 const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
   POST(new NextRequest("http://x/api/hold", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, "x-vercel-ip-city": city, "x-vercel-ip-country": country } }));
+
+test("same IPv6 block counts as the same connection", () => {
+  assert.equal(ipBlock("2409:40d6:1a2b:3c4d:aaaa:bbbb:cccc:dddd"), ipBlock("2409:40d6:1a2b:3c4d:1111:2222:3333:4444"), "rotating temporary address");
+  assert.equal(ipBlock("2409:40d6:1a2b:3c4d::1"), "2409:40d6:1a2b:3c4d::/64");
+  assert.equal(ipBlock("2409:40d6::5"), "2409:40d6:0:0::/64");
+  assert.notEqual(ipBlock("2409:40d6:1a2b:3c4d::1"), ipBlock("2409:40d6:1a2b:9999::1"), "a different home");
+  assert.equal(ipBlock("::ffff:1.2.3.4"), "1.2.3.4");
+  assert.equal(ipBlock("1.2.3.4"), "1.2.3.4");
+});
 
 test("echo hold flow", async (t) => {
   t.after(() => { srv.close(); pushSrv.close(); });
@@ -84,6 +93,12 @@ test("echo hold flow", async (t) => {
   // an over-long echo (saved before the 5-minute cap) is never served
   lists.echoes = [JSON.stringify({ id: crypto.randomUUID(), uid: crypto.randomUUID(), city: "Huge", country: "IN", ms: 3600000, at: 1 })];
   for (let i = 0; i < 5; i++) assert.equal((await get(crypto.randomUUID())).echo, null, "1-hour echo skipped");
+  const Z = crypto.randomUUID(), saveList = lists.echoes;
+  lists.echoes = [];
+  assert.equal((await post({ uid: Z, ms: 2000 }, "2409:40d6:1a2b:3c4d:aaaa:bbbb:cccc:dddd")).status, 201);
+  const later = await GET(new NextRequest(`http://x/api/hold?uid=${crypto.randomUUID()}`, { headers: { "x-forwarded-for": "2409:40d6:1a2b:3c4d:1111:2222:3333:4444" } }));
+  assert.equal((await later.json()).echo, null, "same PC after its IPv6 rotated: still you");
+  lists.echoes = saveList;
   const a = await get(A);
   assert.deepEqual(a.heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
   assert.equal((await get(B)).heldBy.length, 0);

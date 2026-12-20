@@ -31,9 +31,19 @@ const placeFrom = (req: Request, body: { city?: unknown; country?: unknown }) =>
   return /^[\p{L}\p{M} .'’-]{1,60}$/u.test(city) && /^[A-Z]{2}$/.test(country) ? { city, country } : place(req);
 };
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
-// ponytail: same-IP = same person; people sharing wifi won't meet each other. Fine while the app is small.
+/* The stable part of an address. IPv6 devices (Windows, phones, Jio…) rotate the last 64 bits every few hours,
+   so we use the first 64 bits (the home/phone's own block). IPv4 is used whole. */
+export const ipBlock = (a: string) => {
+  if (!a.includes(":")) return a;
+  if (a.includes(".")) return a.slice(a.lastIndexOf(":") + 1); // ::ffff:1.2.3.4 is really IPv4
+  const [h, t] = a.split("::");
+  const head = h ? h.split(":") : [], tail = t ? t.split(":") : [];
+  const full = t === undefined ? head : [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail];
+  return full.slice(0, 4).map((x) => parseInt(x || "0", 16).toString(16)).join(":") + "::/64";
+};
+// ponytail: same connection = same person; people sharing wifi/one mobile block won't meet each other. Fine while small.
 const net = async (req: Request) =>
-  Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`hold-on:${ip(req)}`))).toString("hex").slice(0, 16);
+  Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`hold-on:${ipBlock(ip(req))}`))).toString("hex").slice(0, 16);
 
 /* GET ?uid=…  → a stranger's echo to hold with, the world total, and who held with you lately */
 export async function GET(req: Request) {
