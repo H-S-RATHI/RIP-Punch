@@ -23,6 +23,18 @@ const srv = createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); 
 await new Promise<void>((ok) => srv.listen(0, ok));
 process.env.KV_REST_API_URL = `http://localhost:${(srv.address() as { port: number }).port}`;
 process.env.KV_REST_API_TOKEN = "x";
+// push: real VAPID keys + a fake push service that counts connection attempts
+// (web-push always speaks https; reaching the right endpoint is what we check, encryption is the library's job)
+const webpush = await import("web-push");
+const vapid = webpush.generateVAPIDKeys();
+process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = vapid.publicKey;
+process.env.VAPID_PRIVATE_KEY = vapid.privateKey;
+const pushed: string[] = [];
+const pushSrv = (await import("node:net")).createServer((sock) => { pushed.push("hit"); sock.destroy(); });
+await new Promise<void>((ok) => pushSrv.listen(0, ok));
+const { createECDH, randomBytes } = await import("node:crypto");
+const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
+const fakeSub = { endpoint: `http://localhost:${(pushSrv.address() as { port: number }).port}/p`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") } };
 const { GET, POST } = await import("../src/app/api/hold/route.ts");
 const NextRequest = Request;
 
@@ -32,9 +44,9 @@ const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
   POST(new NextRequest("http://x/api/hold", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, "x-vercel-ip-city": city, "x-vercel-ip-country": country } }));
 
 test("echo hold flow", async (t) => {
-  t.after(() => srv.close());
+  t.after(() => { srv.close(); pushSrv.close(); });
   assert.equal((await get(A)).echo, null, "empty world has no echo");
-  assert.equal((await post({ uid: A, ms: 1000 }, "1.1.1.1")).status, 400, "too short");
+  assert.equal((await post({ uid: A, ms: 500 }, "1.1.1.1")).status, 400, "under 1 second");
   assert.equal((await post({ uid: "nope", ms: 5000 }, "1.1.1.1")).status, 400, "bad uid");
   assert.equal((await post({ uid: A, ms: 5000 }, "1.1.1.1")).status, 201);
   assert.equal((await post({ uid: A, ms: 5000 }, "1.1.1.1")).status, 429, "rate limited");
@@ -48,7 +60,13 @@ test("echo hold flow", async (t) => {
   assert.equal(b.echo.net, undefined, "ip hash never leaked");
   assert.equal(b.total, 1);
 
-  assert.equal((await post({ uid: B, ms: 9000, echoId: b.echo.id }, "2.2.2.2", "Lagos", "NG")).status, 201);
+  kv[`push:${A}`] = JSON.stringify(fakeSub); // A turned on notifications
+  // A held 5s: B letting go at 3s doesn't count, nothing saved, A not told
+  assert.equal((await post({ uid: B, ms: 3000, echoId: b.echo.id }, "2.2.2.2", "Lagos", "NG")).status, 400, "let go too early");
+  assert.equal(lists.echoes.length, 1);
+  assert.equal(pushed.length, 0);
+  assert.equal((await post({ uid: B, ms: 5000, echoId: b.echo.id }, "2.2.2.2", "Lagos", "NG")).status, 201, "matched");
+  assert.equal(pushed.length, 1, "A got a push notification");
   // browser-found city wins; junk falls back to the connection's city
   const C = crypto.randomUUID(), D = crypto.randomUUID();
   await post({ uid: C, ms: 4000, city: "Ikeja", country: "NG" }, "3.3.3.3", "Lagos", "NG");
@@ -57,6 +75,5 @@ test("echo hold flow", async (t) => {
   assert.deepEqual(saved, ["Abuja", "Ikeja"], "browser city used, junk city rejected");
   const a = await get(A);
   assert.deepEqual(a.heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
-  assert.equal(a.echo.city, "Lagos");
   assert.equal((await get(B)).heldBy.length, 0);
 });

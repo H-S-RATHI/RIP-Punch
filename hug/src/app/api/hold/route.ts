@@ -1,32 +1,20 @@
 /* Echo Hold. Every hold is saved as an "echo". When you press, you hold along with a stranger's echo;
    when you let go, your hold becomes an echo for someone else, and that stranger later sees
    "someone in <your city> held on with you".
-   Storage: Upstash Redis over REST (no SDK). Vercel Marketplace → Upstash sets KV_REST_API_URL / KV_REST_API_TOKEN.
+   Rule: to count, you must hold at least as long as the stranger did. Let go early = nothing saved, start again.
    Visitors are anonymous: a random uid kept in their browser. Uids are never sent back to other people. */
-/* plain Web Request/Response: no Next import, so the test can load this file directly */
+/* plain Web Request/Response and relative .ts imports, so the test can load this file directly */
+import { redis, READY, MONTH, UUID } from "../../../lib/redis.ts";
+import { notify } from "../../../lib/push.ts";
 
-const URL_ = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
-const TOKEN = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
 const KEEP = 1000; // ponytail: random pick from the newest 1000 echoes; weight by region/time if it feels samey
-const MIN_MS = 3000, MAX_MS = 60 * 60 * 1000;
-const MONTH = 30 * 86400;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MIN_MS = 1000, MAX_MS = 60 * 60 * 1000;
+const SLACK_MS = 300; // tolerance for timer/network jitter when matching a stranger's time
 
 /* net = short hash of the IP, so your other devices/browsers on the same connection count as you too */
 type Echo = { id: string; uid: string; net?: string; city: string; country: string; ms: number; at: number };
 export type PublicEcho = Omit<Echo, "uid" | "net">;
 export type HeldBy = { city: string; country: string; ms: number; at: number };
-
-async function redis(...cmds: (string | number)[][]): Promise<unknown[]> {
-  const r = await fetch(`${URL_}/pipeline`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${TOKEN}` },
-    body: JSON.stringify(cmds),
-    cache: "no-store",
-  });
-  if (!r.ok) throw new Error(`redis ${r.status}`);
-  return ((await r.json()) as { result: unknown }[]).map((x) => x.result);
-}
 
 const closed = () => Response.json({ error: "Hold On is not open yet." }, { status: 503 });
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
@@ -48,7 +36,7 @@ const net = async (req: Request) =>
 
 /* GET ?uid=…  → a stranger's echo to hold with, the world total, and who held with you lately */
 export async function GET(req: Request) {
-  if (!URL_ || !TOKEN) return closed();
+  if (!READY) return closed();
   const uid = new URL(req.url).searchParams.get("uid") ?? "";
   if (!UUID.test(uid)) return bad("bad uid");
 
@@ -70,7 +58,7 @@ export async function GET(req: Request) {
 
 /* POST { uid, ms, echoId? } → save your hold as a new echo, and tell the echo's owner you held with them */
 export async function POST(req: Request) {
-  if (!URL_ || !TOKEN) return closed();
+  if (!READY) return closed();
   const body = await req.json().catch(() => ({}));
   const uid = String(body.uid ?? "");
   const ms = Math.round(Number(body.ms));
@@ -78,21 +66,28 @@ export async function POST(req: Request) {
   if (!UUID.test(uid) || (echoId && !UUID.test(echoId))) return bad("bad id");
   if (!Number.isFinite(ms) || ms < MIN_MS) return bad("Hold a little longer.");
 
+  // owner:<echoId> = who made that echo and how long they held
+  const [rawOwner] = echoId ? await redis(["GET", `owner:${echoId}`]) : [null];
+  const owner = typeof rawOwner === "string" ? (JSON.parse(rawOwner) as { uid: string; ms: number }) : null;
+  if (owner && ms + SLACK_MS < owner.ms) return bad("You let go too early. Start again.");
+
   const [first] = await redis(["SET", `rl:${ip(req)}`, 1, "EX", 3, "NX"]);
   if (first !== "OK") return bad("Slow down a little.", 429);
 
   const where = placeFrom(req, body);
   const echo: Echo = { id: crypto.randomUUID(), uid, net: await net(req), ...where, ms: Math.min(ms, MAX_MS), at: Date.now() };
-  const [, , , , owner] = await redis(
+  await redis(
     ["LPUSH", "echoes", JSON.stringify(echo)],
     ["LTRIM", "echoes", 0, KEEP - 1],
-    ["SET", `owner:${echo.id}`, uid, "EX", MONTH],
+    ["SET", `owner:${echo.id}`, JSON.stringify({ uid, ms: echo.ms }), "EX", MONTH],
     ["INCR", "total"],
-    ["GET", echoId ? `owner:${echoId}` : "owner:none"],
   );
-  if (typeof owner === "string" && owner !== uid) {
+  if (owner && owner.uid !== uid) {
     const note: HeldBy = { ...where, ms: echo.ms, at: echo.at };
-    await redis(["LPUSH", `held:${owner}`, JSON.stringify(note)], ["LTRIM", `held:${owner}`, 0, 49], ["EXPIRE", `held:${owner}`, MONTH]);
+    const h = `held:${owner.uid}`;
+    await redis(["LPUSH", h, JSON.stringify(note)], ["LTRIM", h, 0, 49], ["EXPIRE", h, MONTH]);
+    const town = where.city === "somewhere" ? "somewhere in the world" : where.city;
+    await notify(owner.uid, "Someone held on with you 🧡", `A stranger in ${town} matched your hold.`);
   }
   return Response.json({ ok: true }, { status: 201 });
 }
