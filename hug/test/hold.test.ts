@@ -39,9 +39,12 @@ test("echo hold flow", async () => {
   assert.equal((await post({ uid: A, ms: 5000 }, "1.1.1.1")).status, 429, "rate limited");
 
   assert.equal((await get(A)).echo, null, "never served your own echo");
+  const otherBrowser = await GET(new NextRequest(`http://x/api/hold?uid=${crypto.randomUUID()}`, { headers: { "x-forwarded-for": "1.1.1.1" } }));
+  assert.equal((await otherBrowser.json()).echo, null, "your other device on the same connection is still you");
   const b = await get(B);
   assert.equal(b.echo.city, "Tokyo");
   assert.equal(b.echo.uid, undefined, "owner uid never leaked");
+  assert.equal(b.echo.net, undefined, "ip hash never leaked");
   assert.equal(b.total, 1);
 
   assert.equal((await post({ uid: B, ms: 9000, echoId: b.echo.id }, "2.2.2.2", "Lagos", "NG")).status, 201);

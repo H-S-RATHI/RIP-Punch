@@ -12,8 +12,9 @@ const MIN_MS = 3000, MAX_MS = 60 * 60 * 1000;
 const MONTH = 30 * 86400;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-type Echo = { id: string; uid: string; city: string; country: string; ms: number; at: number };
-export type PublicEcho = Omit<Echo, "uid">;
+/* net = short hash of the IP, so your other devices/browsers on the same connection count as you too */
+type Echo = { id: string; uid: string; net?: string; city: string; country: string; ms: number; at: number };
+export type PublicEcho = Omit<Echo, "uid" | "net">;
 export type HeldBy = { city: string; country: string; ms: number; at: number };
 
 async function redis(...cmds: (string | number)[][]): Promise<unknown[]> {
@@ -35,6 +36,9 @@ const place = (req: Request) => ({
   country: (req.headers.get("x-vercel-ip-country") ?? "").slice(0, 2),
 });
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
+// ponytail: same-IP = same person; people sharing wifi won't meet each other. Fine while the app is small.
+const net = async (req: Request) =>
+  Buffer.from(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`hold-on:${ip(req)}`))).toString("hex").slice(0, 16);
 
 /* GET ?uid=…  → a stranger's echo to hold with, the world total, and who held with you lately */
 export async function GET(req: Request) {
@@ -43,12 +47,13 @@ export async function GET(req: Request) {
   if (!UUID.test(uid)) return bad("bad uid");
 
   const [len, total, held] = await redis(["LLEN", "echoes"], ["GET", "total"], ["LRANGE", `held:${uid}`, 0, 19]);
+  const mine = await net(req);
   let echo: PublicEcho | null = null;
-  // a few random tries to skip your own echoes
+  // a few random tries to skip your own echoes (this browser, or another device on your connection)
   for (let i = 0; i < 3 && Number(len) > 0 && !echo; i++) {
     const [raw] = await redis(["LINDEX", "echoes", Math.floor(Math.random() * Number(len))]);
     const e = raw ? (JSON.parse(raw as string) as Echo) : null;
-    if (e && e.uid !== uid) { const { uid: _, ...pub } = e; echo = pub; }
+    if (e && e.uid !== uid && e.net !== mine) { const { uid: _u, net: _n, ...pub } = e; echo = pub; }
   }
   return Response.json({
     echo,
@@ -71,7 +76,7 @@ export async function POST(req: Request) {
   if (first !== "OK") return bad("Slow down a little.", 429);
 
   const where = place(req);
-  const echo: Echo = { id: crypto.randomUUID(), uid, ...where, ms: Math.min(ms, MAX_MS), at: Date.now() };
+  const echo: Echo = { id: crypto.randomUUID(), uid, net: await net(req), ...where, ms: Math.min(ms, MAX_MS), at: Date.now() };
   const [, , , , owner] = await redis(
     ["LPUSH", "echoes", JSON.stringify(echo)],
     ["LTRIM", "echoes", 0, KEEP - 1],
