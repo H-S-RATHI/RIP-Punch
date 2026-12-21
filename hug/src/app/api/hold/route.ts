@@ -8,6 +8,7 @@
 /* plain Web Request/Response and relative .ts imports, so the test can load this file directly */
 import { redis, READY, MONTH, UUID } from "../../../lib/redis.ts";
 import { notify } from "../../../lib/push.ts";
+import { parse, place, placeFrom } from "../../../lib/place.ts";
 
 const KEEP = 1000; // ponytail: random pick from the newest 1000 echoes; weight by region/time if it feels samey
 const PICKS = 5; // random echoes looked at per visit, in one round trip, to find one that isn't yours
@@ -19,27 +20,14 @@ const PER_IP_PER_MIN = 60; // generous on purpose: one mobile-network IP can be 
 type Echo = { id: string; uid: string; city: string; country: string; ms: number; at: number };
 export type PublicEcho = Omit<Echo, "uid">;
 export type HeldBy = { city: string; country: string; ms: number; at: number };
-export type Place = { city: string; country: string };
 
 const closed = () => Response.json({ error: "Hold On is not open yet." }, { status: 503 });
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
-const parse = <T,>(s: unknown): T | null => { try { return typeof s === "string" ? (JSON.parse(s) as T) : null; } catch { return null; } };
-/* Vercel adds these headers for free: a rough city from the connection. Locally they're missing: "somewhere". */
-const place = (req: Request): Place => ({
-  city: decodeURIComponent(req.headers.get("x-vercel-ip-city") ?? "").slice(0, 60) || "somewhere",
-  country: (req.headers.get("x-vercel-ip-country") ?? "").slice(0, 2),
-});
-/* city the browser found (when location is allowed); anything odd falls back to the connection's city */
-const placeFrom = (req: Request, body: { city?: unknown; country?: unknown }): Place => {
-  const city = typeof body.city === "string" ? body.city.normalize().trim() : "";
-  const country = typeof body.country === "string" ? body.country : "";
-  return /^[\p{L}\p{M} .'’-]{1,60}$/u.test(city) && /^[A-Z]{2}$/.test(country) ? { city, country } : place(req);
-};
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
 
 /* GET ?uid=…&skip=… → a stranger's echo to hold with (not one you already matched: skip = their ids),
-                       the world total, who held with you, and your rough city
-   GET ?uid=…&lite=1 → just the total and who held with you (the page polls this for live updates: 2 commands) */
+                       the world total, who held with you, whether a stranger is waiting live, and your rough city
+   GET ?uid=…&lite=1 → all that but the echo and city (the page polls this for live updates: 3 commands) */
 export async function GET(req: Request) {
   if (!READY) return closed();
   const q = new URL(req.url).searchParams;
@@ -48,10 +36,17 @@ export async function GET(req: Request) {
   const lite = q.has("lite");
   const skip = new Set((q.get("skip") ?? "").split(",").filter((s) => UUID.test(s)).slice(0, 50));
 
-  const [total, held, len] = await redis(["GET", "total"], ["LRANGE", `held:${uid}`, 0, 19], ...(lite ? [] : [["LLEN", "echoes"]]));
+  const [total, held, lobby, len] = await redis(
+    ["GET", "total"],
+    ["LRANGE", `held:${uid}`, 0, 19],
+    ["GET", "lobby"],
+    ...(lite ? [] : [["LLEN", "echoes"]]),
+  );
+  const waiter = parse<{ uid: string }>(lobby)?.uid;
   const live = {
     total: Number(total ?? 0),
     heldBy: (held as string[]).map((s) => parse<HeldBy>(s)).filter((h): h is HeldBy => h !== null),
+    liveWaiting: !!waiter && waiter !== uid, // a stranger is on /live right now, waiting to hold hands
   };
   if (lite) return Response.json(live);
 

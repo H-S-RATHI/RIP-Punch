@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { PublicEcho, HeldBy, Place } from "./api/hold/route";
+import Link from "next/link";
+import type { PublicEcho, HeldBy } from "./api/hold/route";
+import type { Place } from "../lib/place";
+import { ago, cachedPlace, call, fmt, holdable, inWhere, locate, myId, share, sleep, where } from "../lib/client";
 
 const MIN_MS = 1000;
 const MAX_MS = 5000; // a hold counts up to 5 seconds, then it finishes by itself (same as the server)
@@ -9,39 +12,9 @@ const POLL_MS = 20000; // live updates while the page is open; each check costs 
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 const MEMORIAL = "https://rip-punch.vercel.app/";
 
-const fmt = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
-const flag = (cc: string) => (/^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
-const where = (p: Place) => `${p.city === "somewhere" ? "somewhere in the world" : p.city} ${flag(p.country)}`.trim();
-const inWhere = (p: Place) => (p.city === "somewhere" ? "somewhere in the world" : `in ${where(p)}`); // "in Lagos 🇳🇬"
-const ago = (t: number) => {
-  const m = Math.round((Date.now() - t) / 60000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
-
-/* "You" = a random id kept in this browser. Opening /#me=<id> makes another device count as you too. */
-function myId(): [string, boolean] {
-  const m = location.hash.match(/^#me=([0-9a-f-]{36})$/i);
-  if (m) {
-    localStorage.setItem("uid", m[1]);
-    history.replaceState(null, "", location.pathname); // so the private link never gets shared by accident
-    return [m[1], true];
-  }
-  let id = localStorage.getItem("uid");
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem("uid", id); }
-  return [id, false];
-}
-
 /* strangers' holds you already matched (newest 50), so "Hold again" brings someone new */
 const matched = (): string[] => { try { return JSON.parse(localStorage.getItem("matched") ?? "[]"); } catch { return []; } };
 const addMatched = (id: string) => localStorage.setItem("matched", JSON.stringify([id, ...matched().filter((x) => x !== id)].slice(0, 50)));
-
-/* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile hotspots) */
-async function call(url: string, init?: RequestInit, tries = 3, timeoutMs = 8000): Promise<Response | null> {
-  for (let i = 0; i < tries; i++) {
-    try { return await fetch(url, { ...init, signal: AbortSignal.timeout?.(timeoutMs) }); } catch { /* try again */ }
-  }
-  return null;
-}
 
 /* Outbox: holds on their way to the server, kept on this device so a frozen or dropped connection never loses one.
    Sending one twice is safe: each hold has a holdId and the server saves it once. */
@@ -49,38 +22,8 @@ type Pending = { body: { holdId: string } & Record<string, unknown>; at: number 
 const outbox = (): Pending[] => { try { return JSON.parse(localStorage.getItem("outbox") ?? "[]"); } catch { return []; } };
 const setOutbox = (o: Pending[]) => localStorage.setItem("outbox", JSON.stringify(o.slice(-20)));
 const unqueue = (holdId: string) => setOutbox(outbox().filter((p) => p.body.holdId !== holdId));
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const DAY = 86400000;
 const STILL_SAVING = "Still saving… the connection to Hold On is slow right now. Your hold is kept safe on this device and will be sent by itself.";
-
-/* Where you are: the browser's position → a town name from a free lookup. Coordinates are rounded to ~1 km
-   for the lookup and then dropped; only the town name is kept (for a day, so holds made right away have it). */
-type LocateResult = Place | "denied" | "unavailable";
-function cachedPlace(): Place | null {
-  try {
-    const p = JSON.parse(localStorage.getItem("place") ?? "null");
-    return p && Date.now() - p.at < 86400000 ? { city: p.city, country: p.country } : null;
-  } catch { return null; }
-}
-function locate(): Promise<LocateResult> {
-  return new Promise((done) => {
-    if (!navigator.geolocation) return done("unavailable");
-    navigator.geolocation.getCurrentPosition(
-      async ({ coords: c }) => {
-        // a computer with no GPS/Wi-Fi location only guesses from the internet connection: no better than ours
-        if (c.accuracy > 20000) return done("unavailable");
-        const r = await call(`https://api-bdc.io/data/reverse-geocode-client?latitude=${c.latitude.toFixed(2)}&longitude=${c.longitude.toFixed(2)}&localityLanguage=en`, undefined, 2);
-        const d = await r?.json().catch(() => null);
-        const city = d?.city || d?.locality;
-        if (!city) return done("unavailable");
-        localStorage.setItem("place", JSON.stringify({ city, country: d.countryCode ?? "", at: Date.now() }));
-        done({ city, country: d.countryCode ?? "" });
-      },
-      (e) => done(e.code === e.PERMISSION_DENIED ? "denied" : "unavailable"),
-      { timeout: 20000, maximumAge: 10 * 60 * 1000 },
-    );
-  });
-}
 
 /* Push: register the service worker, subscribe, and give the server this browser's address. */
 async function subscribe(uid: string) {
@@ -92,7 +35,7 @@ async function subscribe(uid: string) {
 const canPush = () => Boolean(VAPID) && typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 
 type Done = { ms: number; echo: PublicEcho | null };
-type Data = { total: number; heldBy: HeldBy[]; echo?: PublicEcho | null; you?: Place };
+type Data = { total: number; heldBy: HeldBy[]; liveWaiting: boolean; echo?: PublicEcho | null; you?: Place };
 
 export default function Home() {
   const [uid, setUid] = useState("");
@@ -110,6 +53,7 @@ export default function Home() {
   const [you, setYou] = useState<Place | null>(null); // the server's rough guess, from your connection
   const [waiting, setWaiting] = useState(0); // time of your last hold, if no stranger has matched it yet
   const [bell, setBell] = useState<NotificationPermission | "unsupported">("unsupported");
+  const [liveWaiting, setLiveWaiting] = useState(false); // a stranger is on /live right now, waiting to hold hands
   const start = useRef(0);
   const raf = useRef(0);
   // refs for values read by timers and by async code after an await (state there would be stale)
@@ -129,6 +73,7 @@ export default function Home() {
     const d = (await r.json()) as Data;
     setOffline(false);
     setTotal(d.total);
+    setLiveWaiting(d.liveWaiting);
     if (d.you) setYou(d.you);
     // never swap the stranger under someone's finger
     if (!lite && !holdingRef.current) { echoRef.current = d.echo ?? null; setEcho(d.echo ?? null); }
@@ -261,13 +206,7 @@ export default function Home() {
   const shareText = done
     ? `I held on for ${fmt(done.ms)}${done.echo ? ` with a stranger ${inWhere(done.echo)}` : ""} 🧡 #HangInTherePunch`
     : "";
-  const share = async () => {
-    const data = { text: shareText, url: location.origin };
-    try {
-      if (navigator.share) await navigator.share(data);
-      else { await navigator.clipboard.writeText(`${shareText} ${location.origin}`); setNote("Copied. Paste it anywhere."); }
-    } catch { /* share sheet closed */ }
-  };
+  const shareIt = async () => { if (await share(shareText)) setNote("Copied. Paste it anywhere."); };
   const linkDevice = async () => {
     try {
       await navigator.clipboard.writeText(`${location.origin}/#me=${uid}`);
@@ -316,17 +255,24 @@ export default function Home() {
         </div>
       )}
 
+      {liveWaiting && !holding && (
+        <div className="card" aria-live="polite">
+          <p><b>🟢 A stranger is here right now, waiting to hold hands.</b></p>
+          <p style={{ marginTop: 12 }}><Link className="btn" href="/live">Hold hands with them</Link></p>
+        </div>
+      )}
+
       {done ? (
         <div className="card" aria-live="polite">
           <p className="timer">{fmt(done.ms)}</p>
           <p>{done.echo ? `You held on with a stranger ${inWhere(done.echo)}.` : "Your hold will wait here for a stranger."}</p>
           <div style={{ margin: "10px 0 16px" }}>
             {bell === "default" ? (
-              <button className="btn ghost" onClick={askBell}>🔔 Notify me when a stranger matches my hold</button>
+              <button className="btn ghost" onClick={askBell}>🔔 Notify me when a stranger holds on with me</button>
             ) : (
               <p className="dim small">
                 {bell === "granted"
-                  ? "We'll send you a notification when a stranger holds on with yours."
+                  ? "We'll notify you when a stranger holds on with yours, or is waiting to hold hands with you."
                   : bell === "denied"
                     ? "Notifications are blocked. Tap the 🔒 next to the address bar to allow them. We'll still show you here."
                     : /iPhone|iPad/.test(navigator.userAgent)
@@ -336,7 +282,7 @@ export default function Home() {
             )}
           </div>
           <div className="row">
-            <button className="btn" onClick={share}>Share</button>
+            <button className="btn" onClick={shareIt}>Share</button>
             <button className="btn ghost" onClick={again}>Hold again</button>
           </div>
         </div>
@@ -347,12 +293,7 @@ export default function Home() {
             style={{ "--p": p } as React.CSSProperties}
             aria-label="Press and hold"
             disabled={closed}
-            onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); press(); }}
-            onPointerUp={release}
-            onPointerCancel={release}
-            onKeyDown={(e) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); press(); } }}
-            onKeyUp={(e) => { if (e.key === " " || e.key === "Enter") release(); }}
-            onContextMenu={(e) => e.preventDefault()}
+            {...holdable(press, release)}
           >
             🐒
           </button>
@@ -363,6 +304,7 @@ export default function Home() {
       {status && <p className="status" aria-live="polite">{status}</p>}
       {note && <p className="dim small" role="status" style={{ maxWidth: "40ch" }}>{note}</p>}
       {total > 0 && <p className="dim small">{total.toLocaleString()} {total === 1 ? "hold" : "holds"} so far, all over the world</p>}
+      {!holding && !liveWaiting && <Link className="btn ghost" href="/live">🤝 Hold hands live with a stranger</Link>}
 
       {me && me.city !== "somewhere" && (
         <p className="dim small">

@@ -1,9 +1,10 @@
 /* Hold On API check against an in-memory fake of Upstash's REST pipeline. Run: pnpm test */
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 
 const kv: Record<string, string> = {}, lists: Record<string, string[]> = {}, hashes: Record<string, Record<string, string>> = {};
+const sets: Record<string, Set<string>> = {};
 const run = ([c, ...a]: (string | number)[]): unknown => {
   const k = String(a[0]);
   switch (String(c).toUpperCase()) {
@@ -20,6 +21,11 @@ const run = ([c, ...a]: (string | number)[]): unknown => {
     case "HSET": (hashes[k] ??= {})[String(a[1])] = String(a[2]); return 1;
     case "HVALS": return Object.values(hashes[k] ?? {});
     case "HDEL": return delete (hashes[k] ?? {})[String(a[1])] ? 1 : 0;
+    case "HGETALL": return Object.entries(hashes[k] ?? {}).flat(); // Upstash REST: [field, value, …]
+    case "HSETNX": if (String(a[1]) in (hashes[k] ??= {})) return 0; hashes[k][String(a[1])] = String(a[2]); return 1;
+    case "SADD": (sets[k] ??= new Set()).add(String(a[1])); return 1;
+    case "SREM": return sets[k]?.delete(String(a[1])) ? 1 : 0;
+    case "SRANDMEMBER": return [...(sets[k] ?? [])].slice(0, Number(a[1]));
   }
   throw new Error(`fake redis: ${c}`);
 };
@@ -47,6 +53,8 @@ const fakeSub = (device: string) => {
 };
 const { GET, POST } = await import("../src/app/api/hold/route.ts");
 const push = await import("../src/app/api/push/route.ts");
+const live = await import("../src/app/api/live/route.ts");
+after(() => { srv.close(); pushSrv.close(); silent.close(); });
 
 const A = crypto.randomUUID(), B = crypto.randomUUID();
 const req = (url: string, init: RequestInit = {}) => new Request(`http://x${url}`, init);
@@ -55,9 +63,7 @@ const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
   POST(req("/api/hold", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, "x-vercel-ip-city": city, "x-vercel-ip-country": country } }));
 const minute = () => Math.floor(Date.now() / 60000);
 
-test("hold on", async (t) => {
-  t.after(() => { srv.close(); pushSrv.close(); silent.close(); });
-
+test("hold on", async () => {
   // --- first visit
   const first = await get(A);
   assert.equal(first.echo, null, "empty world has no echo");
@@ -81,7 +87,7 @@ test("hold on", async (t) => {
 
   // --- live updates: lite = total + who held with you, no echo
   const lite = await get(B, "&lite=1");
-  assert.deepEqual(Object.keys(lite).sort(), ["heldBy", "total"]);
+  assert.deepEqual(Object.keys(lite).sort(), ["heldBy", "liveWaiting", "total"]);
 
   // --- A has two linked devices with notifications on
   const badSub = await push.POST(req("/api/push", { method: "POST", body: JSON.stringify({ uid: A, sub: { endpoint: "http://evil" } }) }));
@@ -152,4 +158,76 @@ test("hold on", async (t) => {
   for (const m of [minute(), minute() + 1]) delete kv[`rl:9.9.9.9:${m}`];
   assert.equal((await post({ uid: C, ms: 2000, holdId: H2 }, "9.9.9.9")).status, 201, "same hold saved once the minute passes");
   assert.equal(lists.echoes.length, before + 1);
+});
+
+test("two strangers, live", async () => {
+  const go = (uid: string, t: string, more: object = {}, city = "Tokyo", country = "JP") =>
+    live.POST(req("/api/live", { method: "POST", body: JSON.stringify({ uid, t, ...more }), headers: { "x-vercel-ip-city": city, "x-vercel-ip-country": country } })).then((r) => r.json());
+  const id = () => crypto.randomUUID();
+  const [P, Q, R, S] = [id(), id(), id(), id()];
+  const [tp, tq, tr, ts, tp2] = [id(), id(), id(), id(), id()];
+  const totalBefore = Number(kv.total ?? 0);
+
+  // --- pairing
+  assert.equal((await go(P, tp, { word: "love" })).state, "waiting", "the first one waits");
+  assert.equal((await go(P, tp2)).state, "waiting", "never paired with your own other device");
+  assert.equal((await go(P, tp, { word: "love" })).state, "waiting", "nor with yourself");
+  assert.equal((await go(Q, tq, { word: "<b>hi</b>" }, "Lagos", "NG")).state, "paired", "the next one takes the one waiting");
+  assert.equal((await go(P, tp)).state, "paired", "and the waiting one learns it");
+  assert.equal((await go(R, tr)).state, "waiting", "a third waits for someone new");
+  assert.equal(kv[`pair:${tp}`], kv[`pair:${tq}`]);
+
+  // --- holding hands: only together counts, from the later press
+  const mid = kv[`pair:${tp}`];
+  const m = JSON.parse(kv[`live:${mid}`]); m.at -= 10000; kv[`live:${mid}`] = JSON.stringify(m); // as if paired 10s ago
+  let r = await go(P, tp, { ms: 6000 });
+  assert.deepEqual([r.state, r.together], ["paired", 0], "holding alone doesn't count");
+  r = await go(Q, tq, { ms: 2000 });
+  assert.equal(r.holding, true, "Q sees P holding");
+  assert.ok(r.together >= 1900 && r.together < 2600, `together counts from Q's press, got ${r.together}`);
+  r = await go(Q, tq, { ms: 0 });
+  assert.equal(r.together, 0, "letting go starts it from zero");
+  r = await go(Q, tq, { ms: 5000 });
+  assert.equal(r.state, "done", "5 seconds together");
+  assert.deepEqual(r.them, { city: "Tokyo", country: "JP", word: "love" }, "Q sees P's town and word, nothing else");
+  r = await go(P, tp);
+  assert.deepEqual(r.them, { city: "Lagos", country: "NG", word: "hope" }, "P sees Q's; a word not on the list becomes hope");
+  await go(Q, tq);
+  assert.equal(Number(kv.total), totalBefore + 1, "counted in the world total once");
+
+  // --- leaving
+  assert.equal((await go(S, ts)).state, "paired", "S takes R, who was waiting");
+  assert.equal((await go(R, tr, { bye: true })).state, "gone");
+  assert.equal((await go(S, ts)).state, "gone", "S is told R left");
+  const [V, tv] = [id(), id()];
+  await go(V, tv);
+  assert.ok(kv.lobby, "V waits");
+  assert.equal((await get(A, "&lite=1")).liveWaiting, true, "the home page shows a stranger is waiting");
+  assert.equal((await get(V, "&lite=1")).liveWaiting, false, "but not to the one waiting");
+  await go(V, tv, { bye: true });
+  assert.equal(kv.lobby, undefined, "leaving frees the spot");
+
+  // --- nobody came in 5 seconds: people with notifications on are invited, not too often
+  const [W, X, Y, Z, tx, ty] = [id(), id(), id(), id(), id(), id()];
+  assert.equal((await push.POST(req("/api/push", { method: "POST", body: JSON.stringify({ uid: W, sub: fakeSub("w") }) }))).status, 200);
+  for (const [k, v] of Object.entries(hashes[`pushes:${W}`])) hashes[`pushes:${W}`][k] = v.replace("https://", "http://");
+  assert.ok(sets.pushers.has(W), "subscribing adds you to the invite list");
+  sets.pushers = new Set([W, X, Z]); // Z's notifications expired long ago (no subscriptions left)
+  const hits = pushed.length;
+  await go(X, tx);
+  assert.equal(pushed.length, hits, "no invites in the first 5 seconds");
+  const l = JSON.parse(kv.lobby); l.since -= 6000; kv.lobby = JSON.stringify(l);
+  await go(X, tx);
+  assert.equal(pushed.length, hits + 1, "W invited; X never invites themselves");
+  assert.ok(!sets.pushers.has(Z), "someone with no subscriptions left is dropped from the list");
+  await go(X, tx);
+  await go(X, tx);
+  assert.equal(pushed.length, hits + 1, "one invite per wait");
+  await go(X, tx, { bye: true });
+  await go(Y, ty);
+  const l2 = JSON.parse(kv.lobby); l2.since -= 6000; kv.lobby = JSON.stringify(l2);
+  await go(Y, ty);
+  assert.equal(pushed.length, hits + 1, "W isn't invited again within 3 hours");
+  assert.equal((await go(X, id())).state, "paired", "X comes back and finds Y");
+  assert.equal((await go(X, "nope")).error, "bad id");
 });
