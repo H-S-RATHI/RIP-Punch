@@ -20,7 +20,8 @@ export async function notify(uid: string, title: string, body: string) {
     ((subs as string[] | null) ?? []).map(async (raw) => {
       const sub = JSON.parse(raw) as Sub;
       try {
-        await webpush.sendNotification(sub, JSON.stringify({ title, body }), { TTL: 86400 });
+        // at most 3s per device: a slow push service must never hold up saving the hold
+        await webpush.sendNotification(sub, JSON.stringify({ title, body }), { TTL: 86400, timeout: 3000 });
       } catch (e) {
         // 404/410 = they turned notifications off or the browser dropped the subscription
         const code = (e as { statusCode?: number }).statusCode;

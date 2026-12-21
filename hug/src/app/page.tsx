@@ -35,14 +35,23 @@ function myId(): [string, boolean] {
 const matched = (): string[] => { try { return JSON.parse(localStorage.getItem("matched") ?? "[]"); } catch { return []; } };
 const addMatched = (id: string) => localStorage.setItem("matched", JSON.stringify([id, ...matched().filter((x) => x !== id)].slice(0, 50)));
 
-/* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile hotspots).
-   Safe for saving a hold: the server saves each holdId once. */
-async function call(url: string, init?: RequestInit, tries = 3): Promise<Response | null> {
+/* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile hotspots) */
+async function call(url: string, init?: RequestInit, tries = 3, timeoutMs = 8000): Promise<Response | null> {
   for (let i = 0; i < tries; i++) {
-    try { return await fetch(url, { ...init, signal: AbortSignal.timeout?.(8000) }); } catch { /* try again */ }
+    try { return await fetch(url, { ...init, signal: AbortSignal.timeout?.(timeoutMs) }); } catch { /* try again */ }
   }
   return null;
 }
+
+/* Outbox: holds on their way to the server, kept on this device so a frozen or dropped connection never loses one.
+   Sending one twice is safe: each hold has a holdId and the server saves it once. */
+type Pending = { body: { holdId: string } & Record<string, unknown>; at: number };
+const outbox = (): Pending[] => { try { return JSON.parse(localStorage.getItem("outbox") ?? "[]"); } catch { return []; } };
+const setOutbox = (o: Pending[]) => localStorage.setItem("outbox", JSON.stringify(o.slice(-20)));
+const unqueue = (holdId: string) => setOutbox(outbox().filter((p) => p.body.holdId !== holdId));
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const DAY = 86400000;
+const STILL_SAVING = "Still saving… the connection to Hold On is slow right now. Your hold is kept safe on this device and will be sent by itself.";
 
 /* Where you are: the browser's position → a town name from a free lookup. Coordinates are rounded to ~1 km
    for the lookup and then dropped; only the town name is kept (for a day, so holds made right away have it). */
@@ -109,6 +118,7 @@ export default function Home() {
   const holdEcho = useRef<PublicEcho | null>(null); // the stranger you pressed for, fixed for the whole hold
   const geoRef = useRef<Place | null>(null);
   const geoWait = useRef<Promise<unknown>>(Promise.resolve());
+  const flushing = useRef(false);
 
   /* live = a background check while the page is open: cheap (no new stranger unless you have none) and silent on errors */
   const load = async (id: string, live = false) => {
@@ -135,19 +145,60 @@ export default function Home() {
     }
   };
 
+  /* Send what's in the outbox, patiently. Connections from some mobile networks to Hold On freeze for 5-30s at
+     times, so each try waits up to 20s, with a growing pause between tries. Pauses while the page is hidden and
+     carries on when it's back, when the internet comes back, or on the next visit. */
+  const flush = async () => {
+    if (flushing.current) return;
+    flushing.current = true;
+    try {
+      for (let fails = 0; outbox().length > 0 && document.visibilityState === "visible"; ) {
+        const next = outbox()[0];
+        if (Date.now() - next.at > DAY) { unqueue(next.body.holdId); continue; } // a day old: let it go
+        const slowNote = setTimeout(() => setNote(STILL_SAVING), 6000);
+        const r = await call("/api/hold", { method: "POST", body: JSON.stringify(next.body) }, 1, 20000);
+        clearTimeout(slowNote);
+        if (r && r.status !== 429 && r.status < 500) {
+          unqueue(next.body.holdId); // saved, or refused for good (and the server says why)
+          fails = 0;
+          if (r.ok) {
+            setTotal((t) => t + 1);
+            localStorage.setItem("lastHold", String(next.at));
+            setNote(outbox().length ? "Saving…" : "Saved ✓");
+          } else {
+            setNote((await r.json().catch(() => null))?.error ?? "This hold couldn't be saved.");
+          }
+          continue;
+        }
+        fails++;
+        setNote(STILL_SAVING);
+        await sleep(Math.min(5000 * fails, 15000));
+      }
+    } finally {
+      flushing.current = false;
+    }
+  };
+
   useEffect(() => {
     const [id, linked] = myId();
     setUid(id); load(id);
+    flush(); // holds left over from last time
     if (linked) setNote("✓ Linked. This device now counts as you, so your own holds won't show up here.");
     if (canPush()) {
       setBell(Notification.permission);
       if (Notification.permission === "granted") subscribe(id).catch(() => {}); // keep the server's copy fresh
     }
     // live updates: check every few seconds while the page is on screen, and right away when you come back to it
-    const tick = () => { if (document.visibilityState === "visible" && !holdingRef.current) load(id, true); };
+    // (or when the internet comes back); each time, also send any holds still waiting in the outbox
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      flush();
+      if (!holdingRef.current) load(id, true);
+    };
     const t = setInterval(tick, POLL_MS);
     document.addEventListener("visibilitychange", tick);
-    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); };
+    window.addEventListener("online", tick);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", tick); window.removeEventListener("online", tick); };
   }, []);
 
   /* Ask for location on every visit until it's allowed (once allowed, the browser stops asking). */
@@ -202,16 +253,8 @@ export default function Home() {
     // only if your town isn't known yet: give the location lookup a moment, so strangers see your real town
     if (!geoRef.current) await Promise.race([geoWait.current, new Promise((r) => setTimeout(r, 2500))]);
     const body = { uid, holdId: crypto.randomUUID(), ms: held, echoId: them?.id, ...geoRef.current };
-    const r = await call("/api/hold", { method: "POST", body: JSON.stringify(body) });
-    if (r?.ok) {
-      setNote("");
-      setTotal((t) => t + 1);
-      localStorage.setItem("lastHold", String(Date.now()));
-    } else if (!r) {
-      setNote("Your internet is very slow right now, so this hold wasn't saved. Try again in a moment.");
-    } else {
-      setNote((await r.json().catch(() => null))?.error ?? "Something went wrong saving your hold. Please try again.");
-    }
+    setOutbox([...outbox(), { body, at: Date.now() }]); // kept on this device until the server has it
+    flush();
   };
   const again = () => { setDone(null); setMs(0); setNote(""); load(uid); };
 
@@ -276,7 +319,7 @@ export default function Home() {
       {done ? (
         <div className="card" aria-live="polite">
           <p className="timer">{fmt(done.ms)}</p>
-          <p>{done.echo ? `You held on with a stranger ${inWhere(done.echo)}.` : "Your hold is saved. A stranger will hold on with it soon."}</p>
+          <p>{done.echo ? `You held on with a stranger ${inWhere(done.echo)}.` : "Your hold will wait here for a stranger."}</p>
           <div style={{ margin: "10px 0 16px" }}>
             {bell === "default" ? (
               <button className="btn ghost" onClick={askBell}>🔔 Notify me when a stranger matches my hold</button>

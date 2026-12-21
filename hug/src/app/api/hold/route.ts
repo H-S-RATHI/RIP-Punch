@@ -122,8 +122,9 @@ export async function POST(req: Request) {
   }
   if (tell) {
     const town = where.city === "somewhere" ? "somewhere in the world" : `in ${where.city}`;
-    // a failed notification must never lose the hold itself
-    await notify(tell, "Someone held on with you 🧡", `A stranger ${town} matched your hold.`).catch(() => {});
+    // a failed or slow notification must never lose or hold up the hold itself: 3 seconds at most
+    const sent = notify(tell, "Someone held on with you 🧡", `A stranger ${town} matched your hold.`).catch(() => {});
+    await Promise.race([sent, new Promise((r) => setTimeout(r, 3000))]);
   }
   return Response.json({ ok: true }, { status: 201 });
 }

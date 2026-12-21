@@ -34,6 +34,9 @@ const vapid = webpush.generateVAPIDKeys();
 process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = vapid.publicKey;
 process.env.VAPID_PRIVATE_KEY = vapid.privateKey;
 const pushed: string[] = [];
+// a push service that accepts the connection and then never answers
+const silent = (await import("node:net")).createServer(() => { /* say nothing */ });
+await new Promise<void>((ok) => silent.listen(0, ok));
 const pushSrv = (await import("node:net")).createServer((sock) => { pushed.push("hit"); sock.destroy(); });
 await new Promise<void>((ok) => pushSrv.listen(0, ok));
 const { createECDH, randomBytes } = await import("node:crypto");
@@ -53,7 +56,7 @@ const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
 const minute = () => Math.floor(Date.now() / 60000);
 
 test("hold on", async (t) => {
-  t.after(() => { srv.close(); pushSrv.close(); });
+  t.after(() => { srv.close(); pushSrv.close(); silent.close(); });
 
   // --- first visit
   const first = await get(A);
@@ -97,6 +100,14 @@ test("hold on", async (t) => {
   assert.equal((await post({ uid: B, ms: 5000, echoId: b.echo.id, holdId: crypto.randomUUID() }, "1.1.1.1", "Lagos", "NG")).status, 201, "matched");
   assert.equal(pushed.length, 2, "both of A's devices notified");
   assert.deepEqual((await get(A, "&lite=1")).heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
+
+  // --- a push service that never answers can't hold up saving a hold
+  const quietId = crypto.randomUUID(), quietOwner = crypto.randomUUID();
+  kv[`owner:${quietId}`] = JSON.stringify({ uid: quietOwner, ms: 1000 });
+  hashes[`pushes:${quietOwner}`] = { x: JSON.stringify({ ...fakeSub("x"), endpoint: `http://localhost:${(silent.address() as { port: number }).port}/x` }) };
+  const t0 = Date.now();
+  assert.equal((await post({ uid: crypto.randomUUID(), ms: 1500, echoId: quietId }, "8.8.8.8")).status, 201);
+  assert.ok(Date.now() - t0 < 4500, `save waited ${Date.now() - t0}ms for a silent push service`);
 
   // --- browser-found city wins; junk falls back to the connection's city
   await post({ uid: crypto.randomUUID(), ms: 4000, city: "Ikeja", country: "NG" }, "3.3.3.3", "Lagos", "NG");
