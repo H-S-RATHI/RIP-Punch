@@ -113,8 +113,15 @@ test("hold on", async (t) => {
 
   // --- echoes that can't be served: over 5 minutes, junk, an old one with an ip hash
   const saved = lists.echoes;
-  lists.echoes = ["DELETE", JSON.stringify({ id: crypto.randomUUID(), uid: crypto.randomUUID(), city: "Huge", country: "IN", ms: 3600000, at: 1 })];
-  for (let i = 0; i < 5; i++) assert.equal((await get(crypto.randomUUID())).echo, null, "1-hour and junk echoes skipped");
+  const hugeId = crypto.randomUUID(), hugeOwner = crypto.randomUUID();
+  lists.echoes = ["DELETE", JSON.stringify({ id: hugeId, uid: hugeOwner, city: "Huge", country: "IN", ms: 3600000, at: 1 })];
+  kv[`owner:${hugeId}`] = JSON.stringify({ uid: hugeOwner, ms: 3600000 });
+  for (let i = 0; i < 5; i++) assert.equal((await get(crypto.randomUUID())).echo.ms, 5000, "old 1-hour hold is a 5s challenge; junk skipped");
+  assert.equal((await post({ uid: crypto.randomUUID(), ms: 3000, echoId: hugeId }, "7.7.7.1")).status, 400, "3s is short of 5s");
+  assert.equal((await post({ uid: crypto.randomUUID(), ms: 5000, echoId: hugeId }, "7.7.7.2")).status, 201, "5s is enough");
+  assert.equal(JSON.parse(lists.echoes[0]).ms, 5000);
+  assert.equal((await post({ uid: crypto.randomUUID(), ms: 9000 }, "7.7.7.3")).status, 201);
+  assert.equal(JSON.parse(lists.echoes[0]).ms, 5000, "longer holds are saved as 5s");
   lists.echoes = [JSON.stringify({ id: crypto.randomUUID(), uid: crypto.randomUUID(), net: "abc", city: "Old", country: "IN", ms: 2000, at: 1 })];
   assert.equal((await get(crypto.randomUUID())).echo.net, undefined, "old ip hash never leaks");
   // a short list with one of yours and one stranger's: always find the stranger
@@ -122,6 +129,9 @@ test("hold on", async (t) => {
   const theirs = JSON.stringify({ id: crypto.randomUUID(), uid: B, city: "Theirs", country: "IN", ms: 2000, at: 1 });
   lists.echoes = [mineE, mineE, mineE, mineE, theirs];
   for (let i = 0; i < 10; i++) assert.equal((await get(A)).echo?.city, "Theirs", "stranger found every time");
+  // once you've matched someone, "Hold again" doesn't bring the same hold back
+  const theirsId = JSON.parse(theirs).id;
+  assert.equal((await get(A, `&skip=${theirsId},not-an-id`)).echo, null, "already matched: skipped");
   lists.echoes = saved;
 
   // --- per-network limit: generous, and a blocked hold can be retried later

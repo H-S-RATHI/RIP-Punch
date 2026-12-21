@@ -12,7 +12,7 @@ import { notify } from "../../../lib/push.ts";
 const KEEP = 1000; // ponytail: random pick from the newest 1000 echoes; weight by region/time if it feels samey
 const PICKS = 5; // random echoes looked at per visit, in one round trip, to find one that isn't yours
 const MIN_MS = 1000;
-const MAX_MS = 5 * 60 * 1000; // longest challenge a stranger can be asked to match; longer holds are saved as 5:00
+const MAX_MS = 5000; // a hold counts up to 5 seconds (longer is boring); longer and older holds become 5s challenges
 const SLACK_MS = 300; // tolerance for timer/network jitter when matching a stranger's time
 const PER_IP_PER_MIN = 60; // generous on purpose: one mobile-network IP can be shared by thousands of people
 
@@ -37,7 +37,8 @@ const placeFrom = (req: Request, body: { city?: unknown; country?: unknown }): P
 };
 const ip = (req: Request) => req.headers.get("x-forwarded-for")?.split(",")[0].trim() || "local";
 
-/* GET ?uid=…        → a stranger's echo to hold with, the world total, who held with you, and your rough city
+/* GET ?uid=…&skip=… → a stranger's echo to hold with (not one you already matched: skip = their ids),
+                       the world total, who held with you, and your rough city
    GET ?uid=…&lite=1 → just the total and who held with you (the page polls this for live updates: 2 commands) */
 export async function GET(req: Request) {
   if (!READY) return closed();
@@ -45,6 +46,7 @@ export async function GET(req: Request) {
   const uid = q.get("uid") ?? "";
   if (!UUID.test(uid)) return bad("bad uid");
   const lite = q.has("lite");
+  const skip = new Set((q.get("skip") ?? "").split(",").filter((s) => UUID.test(s)).slice(0, 50));
 
   const [total, held, len] = await redis(["GET", "total"], ["LRANGE", `held:${uid}`, 0, 19], ...(lite ? [] : [["LLEN", "echoes"]]));
   const live = {
@@ -57,10 +59,10 @@ export async function GET(req: Request) {
   // a short list is read whole, so a stranger's hold is always found; a long one is sampled
   const idx = n <= PICKS ? [...Array(n).keys()] : Array.from({ length: PICKS }, () => Math.floor(Math.random() * n));
   const picks = idx.length ? await redis(...idx.map((i) => ["LINDEX", "echoes", i])) : [];
-  const ok = picks.map((raw) => parse<Echo>(raw)).filter((x): x is Echo => !!x && x.uid !== uid && x.ms <= MAX_MS);
+  const ok = picks.map((raw) => parse<Echo>(raw)).filter((x): x is Echo => !!x && x.uid !== uid && !skip.has(x.id));
   const e = ok[Math.floor(Math.random() * ok.length)];
   // built field by field, so nothing private (uid, or anything older versions stored) can leak
-  const echo: PublicEcho | null = e ? { id: e.id, city: e.city, country: e.country, ms: e.ms, at: e.at } : null;
+  const echo: PublicEcho | null = e ? { id: e.id, city: e.city, country: e.country, ms: Math.min(e.ms, MAX_MS), at: e.at } : null;
   return Response.json({ ...live, echo, you: place(req) });
 }
 
@@ -99,7 +101,7 @@ export async function POST(req: Request) {
   const release = async () => { if (claim) await redis(["DEL", claim]).catch(() => {}); };
 
   const owner = parseOwner(rawOwner);
-  if (owner && ms + SLACK_MS < owner.ms) { await release(); return bad("You let go too early. Start again."); }
+  if (owner && ms + SLACK_MS < Math.min(owner.ms, MAX_MS)) { await release(); return bad("You let go too early. Start again."); }
   if (Number(count) > PER_IP_PER_MIN) { await release(); return bad("Lots of holds from your network right now. Try again in a minute.", 429); }
 
   const where = placeFrom(req, body);
@@ -119,9 +121,9 @@ export async function POST(req: Request) {
     throw e;
   }
   if (tell) {
-    const town = where.city === "somewhere" ? "somewhere in the world" : where.city;
+    const town = where.city === "somewhere" ? "somewhere in the world" : `in ${where.city}`;
     // a failed notification must never lose the hold itself
-    await notify(tell, "Someone held on with you 🧡", `A stranger in ${town} matched your hold.`).catch(() => {});
+    await notify(tell, "Someone held on with you 🧡", `A stranger ${town} matched your hold.`).catch(() => {});
   }
   return Response.json({ ok: true }, { status: 201 });
 }

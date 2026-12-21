@@ -3,14 +3,16 @@ import { useEffect, useRef, useState } from "react";
 import type { PublicEcho, HeldBy, Place } from "./api/hold/route";
 
 const MIN_MS = 1000;
+const MAX_MS = 5000; // a hold counts up to 5 seconds, then it finishes by itself (same as the server)
 const SLACK_MS = 300; // same tolerance as the server
 const POLL_MS = 20000; // live updates while the page is open; each check costs 2 database commands
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 const MEMORIAL = "https://rip-punch.vercel.app/";
 
-const fmt = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; };
+const fmt = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
 const flag = (cc: string) => (/^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
 const where = (p: Place) => `${p.city === "somewhere" ? "somewhere in the world" : p.city} ${flag(p.country)}`.trim();
+const inWhere = (p: Place) => (p.city === "somewhere" ? "somewhere in the world" : `in ${where(p)}`); // "in Lagos 🇳🇬"
 const ago = (t: number) => {
   const m = Math.round((Date.now() - t) / 60000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
@@ -28,6 +30,10 @@ function myId(): [string, boolean] {
   if (!id) { id = crypto.randomUUID(); localStorage.setItem("uid", id); }
   return [id, false];
 }
+
+/* strangers' holds you already matched (newest 50), so "Hold again" brings someone new */
+const matched = (): string[] => { try { return JSON.parse(localStorage.getItem("matched") ?? "[]"); } catch { return []; } };
+const addMatched = (id: string) => localStorage.setItem("matched", JSON.stringify([id, ...matched().filter((x) => x !== id)].slice(0, 50)));
 
 /* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile hotspots).
    Safe for saving a hold: the server saves each holdId once. */
@@ -100,20 +106,22 @@ export default function Home() {
   // refs for values read by timers and by async code after an await (state there would be stale)
   const echoRef = useRef<PublicEcho | null>(null);
   const holdingRef = useRef(false);
+  const holdEcho = useRef<PublicEcho | null>(null); // the stranger you pressed for, fixed for the whole hold
   const geoRef = useRef<Place | null>(null);
   const geoWait = useRef<Promise<unknown>>(Promise.resolve());
 
   /* live = a background check while the page is open: cheap (no new stranger unless you have none) and silent on errors */
   const load = async (id: string, live = false) => {
     const lite = live && echoRef.current !== null;
-    const r = await call(`/api/hold?uid=${id}${lite ? "&lite=1" : ""}`, undefined, live ? 1 : 3);
+    const r = await call(`/api/hold?uid=${id}${lite ? "&lite=1" : `&skip=${matched().join(",")}`}`, undefined, live ? 1 : 3);
     if (r?.status === 503) return setClosed(true);
     if (!r?.ok) { if (!live) setOffline(true); return; }
     const d = (await r.json()) as Data;
     setOffline(false);
     setTotal(d.total);
     if (d.you) setYou(d.you);
-    if (!lite) { echoRef.current = d.echo ?? null; setEcho(d.echo ?? null); }
+    // never swap the stranger under someone's finger
+    if (!lite && !holdingRef.current) { echoRef.current = d.echo ?? null; setEcho(d.echo ?? null); }
     // strangers who held on with you that this device hasn't shown yet
     const seen = Number(localStorage.getItem("seen") ?? 0);
     const fresh = d.heldBy.filter((h) => h.at > seen);
@@ -161,11 +169,13 @@ export default function Home() {
   const press = () => {
     if (holding || closed || done) return;
     holdingRef.current = true;
+    holdEcho.current = echo;
     setHolding(true); setNote(""); setNews([]); setWaiting(0);
     start.current = performance.now();
     let buzzed = false;
     const tick = () => {
       const t = performance.now() - start.current;
+      if (t >= MAX_MS) { setMs(MAX_MS); release(); return; } // 5 seconds is the most that counts: finish for them
       setMs(t);
       if (!buzzed && t + SLACK_MS >= (echo?.ms ?? MIN_MS)) { buzzed = true; navigator.vibrate?.(60); } // matched
       raf.current = requestAnimationFrame(tick);
@@ -173,23 +183,25 @@ export default function Home() {
     tick();
   };
   const release = async () => {
-    if (!holding) return;
-    cancelAnimationFrame(raf.current);
+    if (!holdingRef.current) return;
     holdingRef.current = false;
+    cancelAnimationFrame(raf.current);
     setHolding(false);
-    const held = performance.now() - start.current;
-    const need = echo?.ms ?? MIN_MS;
+    const held = Math.min(performance.now() - start.current, MAX_MS);
+    const them = holdEcho.current;
+    const need = them?.ms ?? MIN_MS;
     if (held + SLACK_MS < need) {
       // let go too early: nothing counts, back to zero
       setMs(0);
-      return setNote(echo ? `You let go at ${fmt(held)}. They held ${fmt(need)}. Start again from zero.` : "Hold on for at least 1 second.");
+      return setNote(them ? `You let go at ${fmt(held)}. They held ${fmt(need)}. Start again from zero.` : "Hold on for at least 1 second.");
     }
     setMs(held);
-    setDone({ ms: held, echo });
+    setDone({ ms: held, echo: them });
+    if (them) addMatched(them.id);
     setNote("Saving…");
-    // if your location is still being looked up, give it a moment, so strangers see your real town
-    await Promise.race([geoWait.current, new Promise((r) => setTimeout(r, 2500))]);
-    const body = { uid, holdId: crypto.randomUUID(), ms: held, echoId: echo?.id, ...geoRef.current };
+    // only if your town isn't known yet: give the location lookup a moment, so strangers see your real town
+    if (!geoRef.current) await Promise.race([geoWait.current, new Promise((r) => setTimeout(r, 2500))]);
+    const body = { uid, holdId: crypto.randomUUID(), ms: held, echoId: them?.id, ...geoRef.current };
     const r = await call("/api/hold", { method: "POST", body: JSON.stringify(body) });
     if (r?.ok) {
       setNote("");
@@ -204,7 +216,7 @@ export default function Home() {
   const again = () => { setDone(null); setMs(0); setNote(""); load(uid); };
 
   const shareText = done
-    ? `I held on for ${fmt(done.ms)}${done.echo ? ` with a stranger in ${where(done.echo)}` : ""} 🧡 #HangInTherePunch`
+    ? `I held on for ${fmt(done.ms)}${done.echo ? ` with a stranger ${inWhere(done.echo)}` : ""} 🧡 #HangInTherePunch`
     : "";
   const share = async () => {
     const data = { text: shareText, url: location.origin };
@@ -222,19 +234,22 @@ export default function Home() {
     }
   };
 
-  const target = echo?.ms ?? 0;
-  const p = holding && target ? Math.min(ms / target, 1) : done ? 1 : 0;
+  // the ring fills toward the stranger's time, or toward 5 seconds when there's no stranger yet
+  const target = echo?.ms ?? MAX_MS;
+  const p = holding ? Math.min(ms / target, 1) : done ? 1 : 0;
   const status = closed
     ? "Hold On opens soon."
-    : holding
-      ? echo
-        ? ms + SLACK_MS < target
-          ? `Holding on with someone in ${where(echo)}. Match their ${fmt(target)}. Don't let go.`
-          : `Matched 🧡 Let go now, or keep holding to leave a longer hold for the next stranger.`
-        : "You're one of the first. Your hold will wait here for a stranger."
-      : echo
-        ? `Someone in ${where(echo)} held on for ${fmt(echo.ms)}. Press and hold just as long.`
-        : "Press and hold.";
+    : done
+      ? "" // the card above says how it went; nothing to ask here
+      : holding
+        ? echo
+          ? ms + SLACK_MS < echo.ms
+            ? `Holding on with someone ${inWhere(echo)}. Match their ${fmt(echo.ms)}. Don't let go.`
+            : "Matched 🧡 You can let go now."
+          : "You're one of the first. Hold up to 5 seconds, and your hold will wait here for a stranger."
+        : echo
+          ? `Someone ${inWhere(echo)} held on for ${fmt(echo.ms)}. Press and hold just as long.`
+          : "Press and hold.";
   const me = geo ?? you;
 
   return (
@@ -261,7 +276,7 @@ export default function Home() {
       {done ? (
         <div className="card" aria-live="polite">
           <p className="timer">{fmt(done.ms)}</p>
-          <p>{done.echo ? `You held on with a stranger in ${where(done.echo)}.` : "Your hold is saved. A stranger will hold on with it soon."}</p>
+          <p>{done.echo ? `You held on with a stranger ${inWhere(done.echo)}.` : "Your hold is saved. A stranger will hold on with it soon."}</p>
           <div style={{ margin: "10px 0 16px" }}>
             {bell === "default" ? (
               <button className="btn ghost" onClick={askBell}>🔔 Notify me when a stranger matches my hold</button>
@@ -302,7 +317,7 @@ export default function Home() {
         </>
       )}
 
-      <p className="status" aria-live="polite">{status}</p>
+      {status && <p className="status" aria-live="polite">{status}</p>}
       {note && <p className="dim small" role="status" style={{ maxWidth: "40ch" }}>{note}</p>}
       {total > 0 && <p className="dim small">{total.toLocaleString()} {total === 1 ? "hold" : "holds"} so far, all over the world</p>}
 
