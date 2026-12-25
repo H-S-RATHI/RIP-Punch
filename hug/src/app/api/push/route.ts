@@ -1,16 +1,17 @@
-/* POST { uid, sub } → remember this browser's push subscription, so we can say "someone held on with you". */
-import { READY, UUID } from "../../../lib/redis.ts";
+/* POST { uid, sub } → remember this browser's push subscription, so we can say "someone held on with you".
+   Only the browsers' own push services are accepted, so our server can't be pointed at any other address. */
+import { bad, json, read, route } from "../../../lib/server.ts";
 import { remember } from "../../../lib/push.ts";
 
-export async function POST(req: Request) {
-  if (!READY) return Response.json({ error: "not open" }, { status: 503 });
-  const { uid, sub } = await req.json().catch(() => ({}));
-  const ok =
-    typeof uid === "string" && UUID.test(uid) &&
-    typeof sub?.endpoint === "string" && sub.endpoint.startsWith("https://") && sub.endpoint.length < 1000 &&
-    typeof sub.keys?.p256dh === "string" && sub.keys.p256dh.length < 200 &&
-    typeof sub.keys?.auth === "string" && sub.keys.auth.length < 100;
-  if (!ok) return Response.json({ error: "bad subscription" }, { status: 400 });
-  await remember(uid, { endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } });
-  return Response.json({ ok: true });
-}
+const SERVICES = /(^|\.)(googleapis\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+
+export const POST = route(async (req) => {
+  const b = await read(req);
+  const sub = b?.sub as { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } } | undefined;
+  const end = sub?.endpoint, p256dh = sub?.keys?.p256dh, auth = sub?.keys?.auth;
+  if (!b || typeof end !== "string" || end.length > 1000 || !URL.canParse(end) || typeof p256dh !== "string" || p256dh.length > 200 || typeof auth !== "string" || auth.length > 100) return bad("bad subscription");
+  const u = new URL(end);
+  if (u.protocol !== "https:" || !SERVICES.test(u.hostname)) return bad("bad subscription");
+  await remember(b.uid, { endpoint: end, keys: { p256dh, auth } });
+  return json({ ok: true });
+}, 60);

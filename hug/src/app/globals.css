@@ -1,41 +1,212 @@
-:root { --bg: #0b0a10; --fg: #f6efe6; --dim: #f6efe699; --warm: #f2a65a; }
-* { box-sizing: border-box; margin: 0; }
-html, body { height: 100%; background: var(--bg); color: var(--fg); font: 17px/1.5 system-ui, sans-serif; }
-main { min-height: 100svh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 20px; text-align: center; }
-h1 { font-size: clamp(32px, 7vw, 56px); font-weight: 600; letter-spacing: -0.02em; }
-.dim { color: var(--dim); }
-.small { font-size: 14px; }
-.status { min-height: 3em; max-width: 26ch; }
-
-.hold {
-  --p: 0;
-  position: relative; width: min(64vw, 280px); aspect-ratio: 1; border-radius: 50%; border: 0; cursor: pointer;
-  background: radial-gradient(circle at 40% 35%, #ffc58a, var(--warm) 55%, #b9662a);
-  font-size: min(22vw, 96px); color: transparent; text-shadow: 0 0 0 #000;
-  box-shadow: 0 0 60px #f2a65a44; transition: transform .25s, box-shadow .4s;
-  touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+/* Hold On is one plush. Everything on it is something a plush can carry: a satin care label, woven name tapes, felt
+   patches, thread, and a ribbon. Text only ever sits on those, never straight on the fur. */
+:root {
+  --ink: #2a1208; --soft: #6b4430; --satin: #faf5ec; --sheen: rgb(255 255 255 / .8); --edge: #e6d9c4; --sew: #c4571f;
+  --tape: #fffdf8; --name: #a51d2b; --felt: #33160a; --thread: #fff0d8; --chalk: #ffedd2; --shade: 40 10 0;
+  --fur: #8f3611;
+  --display: var(--woven), "Arial Narrow", sans-serif; --body: var(--text), system-ui, sans-serif;
+  --out: cubic-bezier(.2, .8, .2, 1);
+  --tabs: calc(66px + env(safe-area-inset-bottom, 0px));
+  /* a running stitch: straight along a seam, and all the way round a patch */
+  --seam: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='6'%3E%3Cpath d='M3 4H10.500' stroke='%23000' stroke-opacity='.28' stroke-width='2.200' stroke-linecap='round'/%3E%3Cpath d='M3 2.800H10.500' stroke='%23c4571f' stroke-width='2.200' stroke-linecap='round'/%3E%3C/svg%3E");
+  --round: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='51' height='51' fill='none' stroke-linecap='round'%3E%3Cg id='a' stroke='%23000' stroke-opacity='.35' stroke-width='3.400' transform='translate(0 1.800)'%3E%3Cpath d='M19 5H32M19 46H32M5 19V32M46 19V32M5 13Q5 5 13 5M38 5Q46 5 46 13M46 38Q46 46 38 46M13 46Q5 46 5 38'/%3E%3C/g%3E%3Cpath d='M19 5H32M19 46H32M5 19V32M46 19V32M5 13Q5 5 13 5M38 5Q46 5 46 13M46 38Q46 46 38 46M13 46Q5 46 5 38' stroke='%23fff0d8' stroke-width='3.400'/%3E%3C/svg%3E");
 }
-.hold::after { /* the ring fills up to the stranger's hold time */
-  content: ""; position: absolute; inset: -14px; border-radius: 50%;
-  background: conic-gradient(var(--warm) calc(var(--p) * 1turn), #ffffff14 0);
-  mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 0);
+[data-night] {
+  --ink: #f6ead4; --soft: #b9bbd9; --satin: #161c42; --sheen: rgb(42 51 104 / .8); --edge: #0c1130; --sew: #6f7cc4;
+  --tape: #232c60; --name: #ffc98f; --felt: #0b1030; --fur: #0b1030; --shade: 2 4 20;
+  --seam: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='6'%3E%3Cpath d='M3 4H10.500' stroke='%23000' stroke-opacity='.4' stroke-width='2.200' stroke-linecap='round'/%3E%3Cpath d='M3 2.800H10.500' stroke='%236f7cc4' stroke-width='2.200' stroke-linecap='round'/%3E%3C/svg%3E");
 }
-.hold:disabled { opacity: .45; cursor: default; }
-.hold:focus-visible { outline: 3px solid var(--fg); outline-offset: 22px; }
-.hold.on { transform: scale(.94); box-shadow: 0 0 120px #f2a65aaa; animation: beat 1.1s ease-in-out infinite; }
-@keyframes beat { 50% { box-shadow: 0 0 160px #f2a65ad0; } }
-@media (prefers-reduced-motion: reduce) { .hold, .hold.on { transition: none; animation: none; } }
 
-.timer { font-variant-numeric: tabular-nums; font-size: 40px; font-weight: 600; }
-.card { border: 1px solid #ffffff1f; background: #ffffff08; border-radius: 22px; padding: 20px 22px; max-width: 360px; width: 100%; }
-.row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
-.btn { display: inline-block; text-decoration: none; border: 0; border-radius: 999px; padding: 12px 22px; font: inherit; font-weight: 600; cursor: pointer; background: var(--warm); color: #1a1008; }
-.btn.ghost { background: transparent; color: var(--fg); border: 1px solid #ffffff33; }
-ul.held { list-style: none; padding: 0; display: grid; gap: 6px; }
-footer { font-size: 13px; }
-footer a { color: var(--dim); }
-button.link { background: none; border: 0; padding: 0; font: inherit; color: var(--fg); text-decoration: underline; cursor: pointer; }
-footer { display: grid; gap: 10px; max-width: 46ch; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
-.chips button { border: 1px solid #ffffff33; background: transparent; color: var(--fg); border-radius: 999px; padding: 6px 14px; font: inherit; font-size: 15px; cursor: pointer; }
-.chips button.on { background: var(--warm); color: #1a1008; border-color: transparent; }
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; }
+html {
+  background: var(--fur); color: var(--ink); font: 400 16px/1.42 var(--body); font-synthesis: none;
+  -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; overscroll-behavior: none;
+  scrollbar-color: var(--felt) transparent; transition: background .6s;
+}
+body { min-height: 100vh; min-height: 100svh; position: relative; overflow-x: clip; }
+/* no WebGL2 (old phones, some in-app browsers): a picture of the fur, and the shapes drawn on it */
+html[data-nofur] body { background: url("/fur.jpg") center top / 760px; }
+html[data-nofur][data-night] body { background: linear-gradient(rgb(6 9 30 / .5), rgb(6 9 30 / .5)) center top / 760px, url("/fur.jpg") center top / 760px, #1c2c86; background-blend-mode: normal, luminosity; }
+.flat { display: none; position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: #3a1305; filter: blur(3px); }
+html[data-nofur] .flat { display: block; }
+.flat.heart { color: #8d1c12; transform-origin: 50% 52%; animation: beat var(--beat, 0s) infinite; }
+@keyframes beat { 0%, 40%, 100% { transform: scale(1); } 12% { transform: scale(1.09); } 26% { transform: scale(1.05); } }
+::selection { background: var(--name); color: var(--tape); }
+:focus-visible { outline: 3px solid var(--thread); outline-offset: 3px; border-radius: 6px; }
+.label :focus-visible, .sheet :focus-visible { outline-color: var(--name); }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1.5px; }
+ul { list-style: none; padding: 0; }
+button, input { font: inherit; color: inherit; }
+button, a { touch-action: manipulation; }
+
+.fur { position: absolute; z-index: -1; top: 0; left: 0; width: 100%; height: 100vh; height: 100lvh; min-height: 100%; opacity: 0; transition: opacity .5s; }
+.fur[data-on] { opacity: 1; }
+
+/* --- the page: label on top, the place to press in the middle, a strip below, the ribbon at the bottom --- */
+.stage {
+  min-height: 100vh; min-height: 100svh; padding: calc(env(safe-area-inset-top, 0px) + 10px) max(16px, env(safe-area-inset-right, 0px)) calc(var(--tabs) + 14px) max(16px, env(safe-area-inset-left, 0px));
+  display: grid; grid-template: auto auto minmax(auto, 1fr) auto / minmax(0, 1fr); justify-items: center; gap: 12px;
+}
+.top { width: 100%; max-width: 1120px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; row-gap: 6px; min-height: 46px; }
+.top .strip { margin: 0 auto; }
+.home { display: block; padding: 6px 4px; }
+.wordmark { display: block; height: 32px; fill: none; stroke-width: 4.600; stroke-linecap: round; stroke-dasharray: 5.400 5.200; }
+.wordmark .sh { stroke: rgb(var(--shade) / .55); transform: translateY(1.800px); }
+.wordmark .th { stroke: var(--thread); }
+.tagbtn { display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: 12px; font: 650 15px/1 var(--body); text-decoration: none; background: url("/felt.png"), var(--felt); color: var(--thread); box-shadow: 0 2px 5px rgb(var(--shade) / .5); transition: transform .12s var(--out); }
+.tagbtn:active { transform: scale(.94); }
+
+/* the satin care label: sewn on along its top edge, hanging free below */
+.label {
+  position: relative; width: min(100%, 440px); min-height: 168px; padding: 24px 20px 18px; text-align: center; display: grid; align-content: center;
+  background:
+    linear-gradient(97deg, transparent 12%, var(--sheen) 31%, transparent 47%, rgb(var(--shade) / .035) 68%, transparent 86%),
+    repeating-linear-gradient(0deg, rgb(var(--shade) / .035) 0 1px, transparent 1px 3px), var(--satin);
+  border-radius: 2px 2px 5px 5px;
+  box-shadow: inset 5px 0 0 -1px var(--edge), inset -5px 0 0 -1px var(--edge), 0 1px 1px rgb(var(--shade) / .45), 0 14px 22px -8px rgb(var(--shade) / .6);
+}
+.label::before { content: ""; position: absolute; inset: 7px 9px auto; height: 6px; background: var(--seam) repeat-x; }
+.page { display: grid; gap: 7px; justify-items: center; transform-origin: 50% -20px; animation: turn .32s var(--out); }
+@keyframes turn { from { opacity: 0; transform: perspective(700px) rotateX(-38deg); } }
+.say { font: 700 clamp(27px, 7.700vw, 35px)/1.06 var(--display); letter-spacing: .003em; text-wrap: balance; overflow-wrap: anywhere; }
+.more { color: var(--soft); max-width: 38ch; text-wrap: pretty; }
+.time { font: 800 92px/.8 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; padding-top: 4px; }
+.time small { font-size: 27px; font-weight: 700; letter-spacing: 0; margin-left: 8px; }
+.row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px; }
+.note { font-size: 14px; color: var(--soft); }
+
+/* a woven name tape: a stranger's town */
+.tape {
+  font-family: var(--display); font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--name);
+  display: inline-block; max-width: 100%; line-height: 1.12; padding: .02em .38em .04em; border-radius: 1px;
+  background: repeating-linear-gradient(90deg, rgb(var(--shade) / .05) 0 1px, transparent 1px 3px), var(--tape);
+  box-shadow: 0 0 0 1px rgb(var(--shade) / .1), 0 1px 3px rgb(var(--shade) / .34);
+}
+.tapes { display: grid; gap: 8px; justify-items: center; width: 100%; }
+.tapes li { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 4px 9px; }
+.tapes .tape { font-size: 20px; }
+
+/* felt patches, sewn on with a running stitch */
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 8px 24px; border: 0; border-radius: 13px; cursor: pointer;
+  font: 650 17px/1.15 var(--body); text-decoration: none; text-align: center; color: var(--thread); background: url("/felt.png"), var(--felt);
+  box-shadow: 0 1px 1px rgb(var(--shade) / .4), 0 4px 8px -2px rgb(var(--shade) / .5); transition: transform .12s var(--out), filter .15s;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.btn::before { content: ""; position: absolute; inset: 3px; border: 9px solid transparent; border-image: var(--round) 15 / 9px round; pointer-events: none; }
+.btn:active { transform: scale(.97); }
+.btn.quiet { color: var(--ink); background: url("/felt.png"), var(--edge); box-shadow: 0 1px 1px rgb(var(--shade) / .25), 0 2px 5px -2px rgb(var(--shade) / .4); }
+.btn.quiet::before { filter: brightness(.42) sepia(1) saturate(1.600); }
+.btn:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) and (pointer: fine) { .btn:hover, .tagbtn:hover { filter: brightness(1.18); } .btn.quiet:hover { filter: brightness(1.05); } }
+
+/* --- the place to press, and the stitches you sew by holding --- */
+.pad { position: relative; width: min(84vw, 350px, max(216px, 100vh - 454px)); width: min(84vw, 350px, max(216px, 100svh - 454px)); aspect-ratio: 1; align-self: center; }
+.press { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 50%; background: none; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.press[aria-disabled] { cursor: default; }
+.press:focus-visible { outline-offset: -2px; border-radius: 50%; }
+.ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; stroke-linecap: round; fill: none; }
+.hole { stroke: rgb(var(--shade) / .5); stroke-width: 3; stroke-dasharray: .1 40; }
+.chalk { stroke: var(--chalk); stroke-width: 3.200; stroke-opacity: .82; }
+.thread { filter: drop-shadow(0 2px 1px rgb(var(--shade) / .75)); }
+.thread path { stroke: var(--thread); stroke-width: 6.600; stroke-dasharray: 16; animation: sew .14s var(--out); }
+@keyframes sew { from { stroke-dashoffset: 16; } }
+
+/* a strip of the same satin, for one quiet line under the hand */
+.strip { max-width: min(100%, 440px); padding: 9px 16px; text-align: center; font-size: 15px; color: var(--ink); background: repeating-linear-gradient(0deg, rgb(var(--shade) / .035) 0 1px, transparent 1px 3px), var(--satin); border-radius: 3px; box-shadow: 0 1px 1px rgb(var(--shade) / .4), 0 6px 12px -6px rgb(var(--shade) / .6); }
+.tray { display: grid; gap: 9px; justify-items: center; align-content: end; width: 100%; min-height: 104px; }
+.tray .row { margin: 0; }
+
+/* --- the ribbon --- */
+.ribbon {
+  position: fixed; z-index: 5; inset: auto 0 0; height: var(--tabs); padding: 6px max(6px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(6px, env(safe-area-inset-left, 0px)); display: flex; justify-content: center;
+  background: var(--seam) 0 3px repeat-x, repeating-linear-gradient(90deg, rgb(255 240 216 / .06) 0 1.500px, transparent 1.500px 4px), var(--felt); box-shadow: 0 -3px 10px rgb(var(--shade) / .5);
+}
+.ribbon a { flex: 1; max-width: 116px; display: grid; justify-items: center; align-content: center; gap: 1px; color: var(--thread); text-decoration: none; font: 650 13px/1.1 var(--body); opacity: .78; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: opacity .15s, transform .12s var(--out); }
+.ribbon a svg { padding: 1px; }
+.ribbon a:active { transform: scale(.94); }
+.ribbon a[aria-current] { opacity: 1; }
+.ribbon em { position: absolute; top: 12px; margin-left: 27px; width: 11px; height: 11px; border-radius: 50%; background: var(--name); box-shadow: 0 0 0 2px var(--thread); overflow: hidden; text-indent: 20px; white-space: nowrap; animation: knot .4s var(--out); }
+.ribbon a:has(em) { opacity: 1; }
+@keyframes knot { from { transform: scale(0); } }
+.ribbon a[aria-current] span { box-shadow: 0 3px 0 -0.500px var(--sew); }
+
+@media (max-height: 690px) { .label { min-height: 132px; padding-top: 20px; } .time { font-size: 74px; } .stage { gap: 8px; } }
+@media (min-width: 900px) and (min-height: 760px) { .say { font-size: 40px; } .label { width: 500px; } .pad { width: min(400px, 44svh); } }
+/* a phone on its side: the label on the left, the hand on the right */
+@media (orientation: landscape) and (max-height: 540px) {
+  .stage { grid-template: auto 1fr auto / minmax(0, 1fr) auto; column-gap: 28px; }
+  .top { grid-column: 1 / -1; } .stage > .label { align-self: center; justify-self: end; min-height: 108px; padding: 20px 20px 13px; } .tray { min-height: 0; }
+  .pad { grid-area: 2 / 2 / 4 / 3; width: min(66svh, 42vw); } .stage > .sky { grid-area: 2 / 2 / 4 / 3; width: 52vw; min-height: 0; }
+}
+.stage.long { grid-template: auto auto / minmax(0, 1fr); }
+.stage.long > .label { justify-self: center; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* --- pages --- */
+.words p { font-size: 14px; color: var(--soft); }
+.words div { display: grid; grid-template-columns: repeat(4, auto); justify-content: center; gap: 2px clamp(4px, 2vw, 14px); margin-top: 2px; }
+.words button { min-height: 42px; padding: 0 9px; border: 0; background: none; font: 700 20px/1 var(--display); letter-spacing: .02em; color: var(--soft); cursor: pointer; border-radius: 6px; transition: transform .12s var(--out); }
+.words button:active { transform: scale(.94); }
+.words button[aria-pressed="true"] { color: var(--name); background: repeating-linear-gradient(90deg, rgb(var(--shade) / .05) 0 1px, transparent 1px 3px), var(--tape); box-shadow: 0 0 0 1px rgb(var(--shade) / .1), 0 1px 3px rgb(var(--shade) / .34); }
+
+/* felt sewn to the bottom of the fur: scroll down to it */
+.stage.peek { min-height: calc(100vh - var(--tabs) - 42px); min-height: calc(100svh - var(--tabs) - 42px); padding-bottom: 14px; }
+.sheet {
+  position: relative; padding: 38px max(20px, env(safe-area-inset-right, 0px)) calc(var(--tabs) + 34px) max(20px, env(safe-area-inset-left, 0px)); display: grid; gap: 18px; justify-items: center; text-align: center;
+  background: var(--seam) 0 11px repeat-x, url("/felt.png"), #f0cfa9; box-shadow: 0 -5px 14px rgb(var(--shade) / .5), inset 0 1px 0 #ffe9cf;
+}
+.sheet p { max-width: 46ch; color: #57301c; text-wrap: pretty; }
+.sheet h2 { font: 700 clamp(27px, 7.700vw, 38px)/1.06 var(--display); text-wrap: balance; }
+.sheet h3 { font: 700 24px/1.1 var(--display); margin-top: 8px; }
+.sheet .note { color: #57301c; }
+.map { width: min(100%, 900px); height: auto; overflow: visible; filter: drop-shadow(0 1.500px 1px rgb(var(--shade) / .4)); }
+.land { fill: #c4642d; stroke: #c4642d; stroke-width: 3; stroke-linejoin: round; }
+.way { fill: none; stroke: var(--name); stroke-width: 2.200px; stroke-dasharray: 6 3.500; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.town { stroke: var(--tape); stroke-width: 1.800px; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.knot { fill: var(--name); stroke: var(--tape); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.past { display: grid; gap: 6px; }
+
+/* --- the sky: the same fur with the lights off --- */
+.sky { position: relative; width: 100vw; align-self: stretch; min-height: min(330px, 46vh); }
+.sky svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; fill: none; stroke-linecap: round; }
+.warmth { stroke: #ffdba6; stroke-width: 1.600; stroke-dasharray: 5 4.500; stroke-opacity: .5; }
+.warmth.new { stroke-opacity: 1; stroke-width: 2.200; }
+.light { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; border: 0; padding: 0; border-radius: 50%; background: none; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.light::before { content: ""; position: absolute; inset: 50%; width: var(--s, 7px); height: var(--s, 7px); margin: calc(var(--s, 7px) / -2); border-radius: 50%; background: radial-gradient(circle, #fff 20%, #ffe2b0 55%, #ffb765); box-shadow: 0 0 9px 2px rgb(255 190 110 / .75); transition: transform .25s var(--out); }
+.light.past::before { background: #c99a63; box-shadow: none; opacity: .8; }
+.light.sel::before, .light:active::before { transform: scale(1.500); }
+.light .ring { inset: -34px; width: auto; height: auto; }
+.light .tape { position: absolute; top: 35px; left: 50%; translate: -50% 0; font-size: 15px; white-space: nowrap; }
+
+/* --- the heart --- */
+.wave { width: 100%; height: 62px; fill: none; }
+.wave path { stroke: var(--name); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 9 5; vector-effect: non-scaling-stroke; }
+
+/* --- the long care label (About) --- */
+.stage > .label.tall { width: min(100%, 640px); text-align: left; padding: 34px clamp(20px, 6vw, 44px) 30px; margin-bottom: 8px; }
+.tall .page { justify-items: stretch; gap: 14px; animation: none; }
+.tall h1 { font: 700 clamp(33px, 9.400vw, 48px)/1 var(--display); text-wrap: balance; margin-top: 4px; }
+.tall h2 { font: 700 27px/1.1 var(--display); margin-top: 18px; }
+.tall p { text-wrap: pretty; max-width: 62ch; }
+.ways { display: grid; gap: 14px; }
+.ways li { display: grid; grid-template-columns: 38px 1fr; gap: 12px; align-items: start; }
+.ways svg { width: 38px; height: 38px; color: var(--sew); }
+.set { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; padding: 4px 0; }
+label.set { cursor: pointer; }
+.set span { font-size: 15px; line-height: 1.35; color: var(--soft); }
+.set b { display: block; font-size: 16px; color: var(--ink); }
+/* a switch with a sewing button on it */
+[role="switch"] { appearance: none; position: relative; width: 62px; height: 36px; margin: 0; border-radius: 18px; background: url("/felt.png"), #cdb99c; box-shadow: inset 0 2px 4px rgb(var(--shade) / .35); cursor: pointer; transition: background-color .2s; }
+[role="switch"]::before {
+  content: ""; position: absolute; inset: 4px auto 4px 4px; width: 28px; border-radius: 50%; transition: transform .22s var(--out);
+  background: radial-gradient(circle, var(--ink) 1.900px, transparent 2.200px) 0 0 / 9px 9px, #fffaf0; background-clip: content-box, border-box; padding: 5px; box-shadow: 0 2px 4px rgb(var(--shade) / .5), inset 0 0 0 2px #fff, inset 0 0 0 3px rgb(var(--shade) / .12);
+}
+[role="switch"]:checked { background-color: var(--sew); }
+[role="switch"]:checked::before { transform: translateX(26px); }
+
+/* a question on top of everything: is this device yours too? */
+.ask { margin: auto; padding: 0; border: 0; background: none; width: min(calc(100% - 32px), 440px); overflow: visible; color: inherit; }
+.ask::backdrop { background: rgb(var(--shade) / .6); }
+.ask .label { width: 100%; }

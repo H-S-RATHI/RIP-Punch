@@ -1,13 +1,23 @@
 {
   "name": "Hold On",
   "short_name": "Hold On",
-  "description": "Press, hold, and hold on with a stranger. In memory of Punch.",
+  "description": "Press your hand into the fur and hold on with a stranger somewhere in the world. In memory of Punch.",
+  "id": "/",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#0b0a10",
-  "theme_color": "#0b0a10",
+  "background_color": "#8f3611",
+  "theme_color": "#7d2c0c",
+  "categories": ["social", "lifestyle"],
   "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Hold hands live", "url": "/live" },
+    { "name": "The hug", "url": "/hug" },
+    { "name": "The night sky", "url": "/sky" },
+    { "name": "A heartbeat", "url": "/heart" }
   ]
 }

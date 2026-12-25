@@ -1,7 +1,8 @@
 /* Web Push: notify a holder's browsers/phones even when the site is closed.
    Subscriptions live in a hash per person, pushes:<uid> (endpoint → subscription), so linked devices all get it.
-   The set "pushers" lists everyone with notifications on, so live hand-holding can invite a few of them.
-   Needs NEXT_PUBLIC_VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (see .env.local). Without them, pushes are skipped. */
+   The set "pushers" lists everyone with notifications on, so a few of them can be asked to come and hold on.
+   Needs NEXT_PUBLIC_VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (see .env.local). Without them, pushes are skipped.
+   At night (their clock) the service worker shows them without sound. */
 import * as webpush from "web-push";
 import { redis, MONTH } from "./redis.ts";
 
@@ -9,28 +10,47 @@ const PUB = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY, PRIV = process.env.VAPID_P
 if (PUB && PRIV) webpush.setVapidDetails("https://punch-hold-on.vercel.app", PUB, PRIV);
 
 export type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
+type Note = { title: string; body: string; url?: string };
 
 export const remember = (uid: string, sub: Sub) =>
   redis(["HSET", `pushes:${uid}`, sub.endpoint, JSON.stringify(sub)], ["EXPIRE", `pushes:${uid}`, MONTH], ["SADD", "pushers", uid]);
 
-/* url = the page a tap opens; ttl = how long the push service keeps trying to deliver it (an invite is stale in a minute) */
-export async function notify(uid: string, title: string, body: string, { url = "/", ttl = 86400 } = {}) {
+/* a slow push service never holds up the page that caused the push: 3 seconds at most, and a failure is never an error */
+const patiently = (p: Promise<unknown>) => Promise.race([p.catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+
+/* ttl = how long the push service keeps trying to deliver it (an invite is stale in a minute) */
+async function send(uid: string, note: Note, ttl: number, raw: string[]) {
   if (!PUB || !PRIV) return;
-  const key = `pushes:${uid}`;
-  const [subs] = await redis(["HVALS", key]);
-  const list = (subs as string[] | null) ?? [];
-  if (!list.length) { await redis(["SREM", "pushers", uid]); return; } // their subscriptions expired: stop inviting them
-  await Promise.all(
-    list.map(async (raw) => {
-      const sub = JSON.parse(raw) as Sub;
-      try {
-        // at most 3s per device: a slow push service must never hold up saving the hold
-        await webpush.sendNotification(sub, JSON.stringify({ title, body, url }), { TTL: ttl, timeout: 3000, urgency: ttl < 3600 ? "high" : "normal" });
-      } catch (e) {
-        // 404/410 = they turned notifications off or the browser dropped the subscription
-        const code = (e as { statusCode?: number }).statusCode;
-        if (code === 404 || code === 410) await redis(["HDEL", key, sub.endpoint]);
-      }
-    }),
-  );
+  await Promise.all(raw.map(async (r) => {
+    const sub = JSON.parse(r) as Sub;
+    try {
+      await webpush.sendNotification(sub, JSON.stringify(note), { TTL: ttl, timeout: 3000, urgency: ttl < 3600 ? "high" : "normal" });
+    } catch (e) {
+      // 404/410 = they turned notifications off or the browser dropped the subscription
+      const code = (e as { statusCode?: number }).statusCode;
+      if (code === 404 || code === 410) await redis(["HDEL", `pushes:${uid}`, sub.endpoint]);
+    }
+  }));
 }
+
+/* Tell one person something happened to them. At most one push every 30 minutes: the app shows them all of it anyway. */
+export const notify = (uid: string, note: Note) => patiently((async () => {
+  const [subs] = await redis(["HVALS", `pushes:${uid}`]);
+  if (!(subs as string[] | null)?.length) return;
+  const [first] = await redis(["SET", `nudged:${uid}`, 1, "EX", 1800, "NX"]);
+  if (first === "OK") await send(uid, note, 86400, subs as string[]);
+})());
+
+/* Ask a few random people with notifications on to come. `what` + `every` = nobody is asked the same thing more often. */
+export const invite = (from: string, count: number, what: string, every: number, note: Note, ttl: number) => patiently((async () => {
+  const [who] = await redis(["SRANDMEMBER", "pushers", count + 1]);
+  const picks = ((who as string[] | null) ?? []).filter((x) => x !== from).slice(0, count);
+  const free = await redis(...picks.map((x) => ["SET", `${what}:${x}`, 1, "EX", every, "NX"]));
+  const ask = picks.filter((_, i) => free[i] === "OK");
+  const subs = await redis(...ask.map((x) => ["HVALS", `pushes:${x}`]));
+  await Promise.all(ask.map(async (x, i) => {
+    const s = (subs[i] as string[] | null) ?? [];
+    if (!s.length) await redis(["SREM", "pushers", x]); // their subscriptions expired: stop asking them
+    else await send(x, note, ttl, s).catch(() => {});
+  }));
+})());

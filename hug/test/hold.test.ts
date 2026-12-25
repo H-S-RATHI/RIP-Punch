@@ -1,233 +1,328 @@
-/* Hold On API check against an in-memory fake of Upstash's REST pipeline. Run: pnpm test */
+/* Hold On's API against an in-memory stand-in for the database. Run: pnpm test */
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
+import { createServer } from "node:net";
+import { createECDH, randomBytes } from "node:crypto";
+import * as webpush from "web-push";
+import { db, full, server, used } from "./fake-redis.ts";
 
-const kv: Record<string, string> = {}, lists: Record<string, string[]> = {}, hashes: Record<string, Record<string, string>> = {};
-const sets: Record<string, Set<string>> = {};
-const run = ([c, ...a]: (string | number)[]): unknown => {
-  const k = String(a[0]);
-  switch (String(c).toUpperCase()) {
-    case "SET": if (a.includes("NX") && k in kv) return null; kv[k] = String(a[1]); return "OK";
-    case "GET": return kv[k] ?? null;
-    case "DEL": return delete kv[k] ? 1 : 0;
-    case "INCR": return (kv[k] = String(Number(kv[k] ?? 0) + 1)), Number(kv[k]);
-    case "EXPIRE": return 1;
-    case "LPUSH": (lists[k] ??= []).unshift(String(a[1])); return lists[k].length;
-    case "LTRIM": lists[k] = (lists[k] ?? []).slice(Number(a[1]), Number(a[2]) + 1); return "OK";
-    case "LRANGE": return (lists[k] ?? []).slice(Number(a[1]), Number(a[2]) + 1);
-    case "LLEN": return (lists[k] ?? []).length;
-    case "LINDEX": return (lists[k] ?? [])[Number(a[1])] ?? null;
-    case "HSET": (hashes[k] ??= {})[String(a[1])] = String(a[2]); return 1;
-    case "HVALS": return Object.values(hashes[k] ?? {});
-    case "HDEL": return delete (hashes[k] ?? {})[String(a[1])] ? 1 : 0;
-    case "HGETALL": return Object.entries(hashes[k] ?? {}).flat(); // Upstash REST: [field, value, …]
-    case "HSETNX": if (String(a[1]) in (hashes[k] ??= {})) return 0; hashes[k][String(a[1])] = String(a[2]); return 1;
-    case "SADD": (sets[k] ??= new Set()).add(String(a[1])); return 1;
-    case "SREM": return sets[k]?.delete(String(a[1])) ? 1 : 0;
-    case "SRANDMEMBER": return [...(sets[k] ?? [])].slice(0, Number(a[1]));
-  }
-  throw new Error(`fake redis: ${c}`);
-};
-const srv = createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => r.end(JSON.stringify(JSON.parse(b).map((x: never) => ({ result: run(x) }))))); });
-await new Promise<void>((ok) => srv.listen(0, ok));
-process.env.KV_REST_API_URL = `http://localhost:${(srv.address() as { port: number }).port}`;
+const listen = (s: { listen: (p: number, f: () => void) => unknown; address: () => unknown }) =>
+  new Promise<number>((ok) => s.listen(0, () => ok((s.address() as { port: number }).port)));
+process.env.KV_REST_API_URL = `http://localhost:${await listen(server)}`;
 process.env.KV_REST_API_TOKEN = "x";
-// push: real VAPID keys + a fake push service that counts connection attempts
-// (web-push always speaks https; reaching the right endpoint is what we check, encryption is the library's job)
-const webpush = await import("web-push");
+// push: real VAPID keys, one fake push service that counts connections and one that never answers
 const vapid = webpush.generateVAPIDKeys();
 process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY = vapid.publicKey;
 process.env.VAPID_PRIVATE_KEY = vapid.privateKey;
-const pushed: string[] = [];
-// a push service that accepts the connection and then never answers
-const silent = (await import("node:net")).createServer(() => { /* say nothing */ });
-await new Promise<void>((ok) => silent.listen(0, ok));
-const pushSrv = (await import("node:net")).createServer((sock) => { pushed.push("hit"); sock.destroy(); });
-await new Promise<void>((ok) => pushSrv.listen(0, ok));
-const { createECDH, randomBytes } = await import("node:crypto");
-const pushPort = (pushSrv.address() as { port: number }).port;
-const fakeSub = (device: string) => {
+let pushed = 0;
+const pushSrv = createServer((s) => { pushed++; s.destroy(); }), silent = createServer(() => {});
+const [pushPort, silentPort] = [await listen(pushSrv), await listen(silent)];
+after(() => { server.close(); pushSrv.close(); silent.close(); });
+
+const api = (name: string) => import(`../src/app/api/${name}/route.ts`);
+const [world, echoes, me, hold, live, hug, sky, place, push, forget, cron] = await Promise.all(["world", "echoes", "me", "hold", "live", "hug", "sky", "place", "push", "forget", "cron/[slot]"].map(api));
+const { MATCHED } = await import("../src/lib/pool.ts");
+const { mark, kept } = await import("../src/lib/server.ts");
+
+const id = () => crypto.randomUUID();
+let net = 0; // each request comes from its own network, unless told otherwise
+const LAGOS = { "x-vercel-ip-city": "Lagos", "x-vercel-ip-country": "NG", "x-vercel-ip-latitude": "6.45", "x-vercel-ip-longitude": "3.39" };
+const TOKYO = { "x-vercel-ip-city": "Tokyo", "x-vercel-ip-country": "JP" }; // no coordinates: the header's city is used
+type Mod = { GET: (r: Request) => Promise<Response>; POST: (r: Request) => Promise<Response> };
+const GET = async (m: Mod, q = "") => (kept.clear(), await m.GET(new Request(`http://x/api${q}`, { headers: { "x-forwarded-for": `n${net++}` } }))).json();
+const send = (m: Mod, body: object, from: Record<string, string> = LAGOS, ip = `n${net++}`) =>
+  m.POST(new Request("http://x/api", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, ...from } }));
+const POST = async (m: Mod, body: object, from?: Record<string, string>) => (await send(m, body, from)).json();
+const real = Date.now;
+let shift = 0;
+Date.now = () => real() + shift;
+const later = (hours: number) => { shift += hours * 3600e3; };
+const KALKA = 1268381;
+
+const subscribe = (uid: string, device: string, port = pushPort) => {
   const ecdh = createECDH("prime256v1"); ecdh.generateKeys();
-  return { endpoint: `https://localhost:${pushPort}/${device}`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") } };
+  const sub = { endpoint: `http://localhost:${port}/${device}`, keys: { p256dh: ecdh.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") } };
+  const h = (db.get(`pushes:${uid}`) as Map<string, string>) ?? new Map();
+  h.set(sub.endpoint, JSON.stringify(sub));
+  db.set(`pushes:${uid}`, h);
+  const all = (db.get("pushers") as Set<string>) ?? new Set();
+  db.set("pushers", all.add(uid));
 };
-const { GET, POST } = await import("../src/app/api/hold/route.ts");
-const push = await import("../src/app/api/push/route.ts");
-const live = await import("../src/app/api/live/route.ts");
-after(() => { srv.close(); pushSrv.close(); silent.close(); });
+const noUid = (x: unknown, ...uids: string[]) => { for (const u of uids) assert.ok(!JSON.stringify(x).includes(u), "a uid leaked"); };
 
-const A = crypto.randomUUID(), B = crypto.randomUUID();
-const req = (url: string, init: RequestInit = {}) => new Request(`http://x${url}`, init);
-const get = async (uid: string, extra = "") => (await GET(req(`/api/hold?uid=${uid}${extra}`, { headers: { "x-vercel-ip-city": "Amb%C4%81la", "x-vercel-ip-country": "IN" } }))).json();
-const post = (body: object, ip: string, city = "Tokyo", country = "JP") =>
-  POST(req("/api/hold", { method: "POST", body: JSON.stringify(body), headers: { "x-forwarded-for": ip, "x-vercel-ip-city": city, "x-vercel-ip-country": country } }));
-const minute = () => Math.floor(Date.now() / 60000);
+test("echo hold", async () => {
+  const [A, B] = [id(), id()];
+  assert.deepEqual((await GET(echoes)).pool, [], "an empty world has nobody to hold with");
+  assert.equal((await send(hold, { uid: A, holdId: id(), ms: 500 })).status, 400, "under 1 second");
+  assert.equal((await send(hold, { uid: "nope", holdId: id(), ms: 5000 })).status, 400, "bad uid");
+  assert.equal((await send(hold, { uid: A, ms: 5000 })).status, 400, "no hold id");
 
-test("hold on", async () => {
-  // --- first visit
-  const first = await get(A);
-  assert.equal(first.echo, null, "empty world has no echo");
-  assert.deepEqual(first.you, { city: "Ambāla", country: "IN" }, "rough city from the connection");
-  assert.equal((await post({ uid: A, ms: 500 }, "1.1.1.1")).status, 400, "under 1 second");
-  assert.equal((await post({ uid: "nope", ms: 5000 }, "1.1.1.1")).status, 400, "bad uid");
+  // a slow connection re-sends the same hold: saved once
+  const h1 = id();
+  assert.equal((await send(hold, { uid: A, holdId: h1, ms: 9000 }, TOKYO)).status, 201);
+  assert.equal((await send(hold, { uid: A, holdId: h1, ms: 9000 }, TOKYO)).status, 201, "a retry says ok");
+  const { pool } = await GET(echoes);
+  assert.equal(pool.length, 1);
+  assert.deepEqual([pool[0].city, pool[0].country, pool[0].ms], ["Tokyo", "JP", 5000], "longer holds are saved as 5 seconds");
+  noUid(pool, A);
+  assert.equal(pool[0].m, mark(pool[0].id, A), "its maker's browser can recognise it");
+  assert.equal((await GET(world)).total, 1);
 
-  // --- a slow connection re-sends the same hold: saved once
-  const H1 = crypto.randomUUID();
-  assert.equal((await post({ uid: A, ms: 5000, holdId: H1 }, "1.1.1.1")).status, 201);
-  assert.equal((await post({ uid: A, ms: 5000, holdId: H1 }, "1.1.1.1")).status, 201, "retry says ok");
-  assert.equal(lists.echoes.length, 1, "retry not saved twice");
-  assert.equal(kv.total, "1");
+  // A held 5 s: B letting go at 3 s doesn't count, nothing saved, A not told
+  subscribe(A, "phone"); subscribe(A, "pc");
+  assert.equal((await send(hold, { uid: B, holdId: id(), ms: 3000, echoId: pool[0].id })).status, 400, "let go too early");
+  assert.equal(pushed, 0);
+  assert.equal((await send(hold, { uid: B, holdId: id(), ms: 5000, echoId: pool[0].id })).status, 201, "matched");
+  assert.equal(pushed, 2, "both of A's devices are told");
+  const mine = await POST(me, { uid: A }, TOKYO);
+  assert.deepEqual(mine.news.map((n: { k: string; city: string }) => [n.k, n.city]), [["hold", "Lagos"]]);
+  assert.deepEqual(mine.you, { city: "Tokyo", country: "JP" });
+  noUid(mine, B);
 
-  // --- identity is the browser id, not the IP (mobile networks share and rotate IPs)
-  assert.equal((await get(A)).echo, null, "never served your own echo");
-  const b = await get(B);
-  assert.equal(b.echo.city, "Tokyo", "a different person sees it, even from the same IP");
-  assert.deepEqual(Object.keys(b.echo).sort(), ["at", "city", "country", "id", "ms"], "nothing private leaks");
-  assert.equal(b.total, 1);
+  // holds still waiting come before ones already matched
+  const now = (await GET(echoes)).pool;
+  assert.deepEqual(now.map((e: { city: string }) => e.city), ["Lagos", "Tokyo"], "B's waiting hold first, A's matched one last");
+  assert.ok(+(db.get("pool") as Map<string, string>).get(JSON.stringify(now[1]))! > MATCHED);
 
-  // --- live updates: lite = total + who held with you, no echo
-  const lite = await get(B, "&lite=1");
-  assert.deepEqual(Object.keys(lite).sort(), ["heldBy", "liveWaiting", "total"]);
+  // a second match within 30 minutes: in the news, but no second push
+  await send(hold, { uid: id(), holdId: id(), ms: 5000, echoId: pool[0].id });
+  assert.equal(pushed, 2, "at most one push every 30 minutes");
+  assert.equal((await POST(me, { uid: A })).news.length, 2);
 
-  // --- A has two linked devices with notifications on
-  const badSub = await push.POST(req("/api/push", { method: "POST", body: JSON.stringify({ uid: A, sub: { endpoint: "http://evil" } }) }));
-  assert.equal(badSub.status, 400);
-  for (const device of ["phone", "pc"]) {
-    const r = await push.POST(req("/api/push", { method: "POST", body: JSON.stringify({ uid: A, sub: fakeSub(device) }) }));
-    assert.equal(r.status, 200);
-  }
-  // our fake push service speaks plain TCP: point the stored https endpoints at it
-  for (const [k, v] of Object.entries(hashes[`pushes:${A}`])) hashes[`pushes:${A}`][k] = v.replace("https://", "http://");
+  // a push service that never answers can't hold up saving a hold
+  const Q = id(), q = id();
+  await send(hold, { uid: Q, holdId: q, ms: 1200 });
+  const theirs = (await GET(echoes)).pool.find((e: { ms: number }) => e.ms === 1200);
+  subscribe(Q, "silent", silentPort);
+  const t0 = real();
+  assert.equal((await send(hold, { uid: id(), holdId: id(), ms: 1500, echoId: theirs.id })).status, 201);
+  assert.ok(real() - t0 < 4500, `the save waited ${real() - t0} ms for a silent push service`);
 
-  // --- A held 5s: B letting go at 3s doesn't count, nothing saved, A not told
-  assert.equal((await post({ uid: B, ms: 3000, echoId: b.echo.id, holdId: crypto.randomUUID() }, "1.1.1.1", "Lagos", "NG")).status, 400, "let go too early");
-  assert.equal(lists.echoes.length, 1);
-  assert.equal(pushed.length, 0);
-  assert.equal((await post({ uid: B, ms: 5000, echoId: b.echo.id, holdId: crypto.randomUUID() }, "1.1.1.1", "Lagos", "NG")).status, 201, "matched");
-  assert.equal(pushed.length, 2, "both of A's devices notified");
-  assert.deepEqual((await get(A, "&lite=1")).heldBy.map((h: { city: string }) => h.city), ["Lagos"], "A learns Lagos held with them");
+  // your town: only from our own list; anything else falls back to the connection
+  await send(hold, { uid: id(), holdId: id(), ms: 1000, town: KALKA });
+  await send(hold, { uid: id(), holdId: id(), ms: 1001, town: "<script>", city: "Buy my coin", country: "NG" });
+  const cities = (await GET(echoes)).pool.filter((e: { ms: number }) => e.ms <= 1001).map((e: { city: string }) => e.city);
+  assert.deepEqual(cities, ["Kalka", "Lagos"]);
 
-  // --- a push service that never answers can't hold up saving a hold
-  const quietId = crypto.randomUUID(), quietOwner = crypto.randomUUID();
-  kv[`owner:${quietId}`] = JSON.stringify({ uid: quietOwner, ms: 1000 });
-  hashes[`pushes:${quietOwner}`] = { x: JSON.stringify({ ...fakeSub("x"), endpoint: `http://localhost:${(silent.address() as { port: number }).port}/x` }) };
-  const t0 = Date.now();
-  assert.equal((await post({ uid: crypto.randomUUID(), ms: 1500, echoId: quietId }, "8.8.8.8")).status, 201);
-  assert.ok(Date.now() - t0 < 4500, `save waited ${Date.now() - t0}ms for a silent push service`);
+  // heartbeats have their own pool, and a normal hold never gets one
+  const H = id();
+  await send(hold, { uid: H, holdId: id(), ms: 5000, bpm: 72 });
+  await send(hold, { uid: H, holdId: id(), ms: 5000, bpm: 9999 });
+  const all = await GET(echoes, "?k=beats");
+  assert.deepEqual(all.beats.map((e: { bpm: number }) => e.bpm), [72]);
+  await send(hold, { uid: id(), holdId: id(), ms: 5000, bpm: 80, echoId: all.beats[0].id });
+  assert.equal((await POST(me, { uid: H })).news[0].k, "beat");
 
-  // --- browser-found city wins; junk falls back to the connection's city
-  await post({ uid: crypto.randomUUID(), ms: 4000, city: "Ikeja", country: "NG" }, "3.3.3.3", "Lagos", "NG");
-  await post({ uid: crypto.randomUUID(), ms: 4000, city: "<script>", country: "NG" }, "4.4.4.4", "Abuja", "NG");
-  assert.deepEqual(lists.echoes.slice(0, 2).map((x) => JSON.parse(x).city), ["Abuja", "Ikeja"], "browser city used, junk city rejected");
+  // one network can't flood it, but thousands can share one
+  const C = id();
+  for (let i = 0; i < 60; i++) await send(hold, { uid: C, holdId: id(), ms: 1 }, LAGOS, "9.9.9.9");
+  assert.equal((await send(hold, { uid: C, holdId: id(), ms: 2000 }, LAGOS, "9.9.9.9")).status, 429);
+});
 
-  // --- older data formats still work
-  const old = crypto.randomUUID(), oldOwner = crypto.randomUUID();
-  kv[`owner:${old}`] = oldOwner; // bare uid, before the matching rule
-  assert.equal((await post({ uid: crypto.randomUUID(), ms: 2000, echoId: old }, "5.5.5.5")).status, 201, "old-format owner");
-  assert.equal(lists[`held:${oldOwner}`].length, 1);
-  kv[`owner:${old}`] = "{not json";
-  assert.equal((await post({ uid: crypto.randomUUID(), ms: 2000, echoId: old }, "6.6.6.6")).status, 201, "junk owner");
-
-  // --- echoes that can't be served: over 5 minutes, junk, an old one with an ip hash
-  const saved = lists.echoes;
-  const hugeId = crypto.randomUUID(), hugeOwner = crypto.randomUUID();
-  lists.echoes = ["DELETE", JSON.stringify({ id: hugeId, uid: hugeOwner, city: "Huge", country: "IN", ms: 3600000, at: 1 })];
-  kv[`owner:${hugeId}`] = JSON.stringify({ uid: hugeOwner, ms: 3600000 });
-  for (let i = 0; i < 5; i++) assert.equal((await get(crypto.randomUUID())).echo.ms, 5000, "old 1-hour hold is a 5s challenge; junk skipped");
-  assert.equal((await post({ uid: crypto.randomUUID(), ms: 3000, echoId: hugeId }, "7.7.7.1")).status, 400, "3s is short of 5s");
-  assert.equal((await post({ uid: crypto.randomUUID(), ms: 5000, echoId: hugeId }, "7.7.7.2")).status, 201, "5s is enough");
-  assert.equal(JSON.parse(lists.echoes[0]).ms, 5000);
-  assert.equal((await post({ uid: crypto.randomUUID(), ms: 9000 }, "7.7.7.3")).status, 201);
-  assert.equal(JSON.parse(lists.echoes[0]).ms, 5000, "longer holds are saved as 5s");
-  lists.echoes = [JSON.stringify({ id: crypto.randomUUID(), uid: crypto.randomUUID(), net: "abc", city: "Old", country: "IN", ms: 2000, at: 1 })];
-  assert.equal((await get(crypto.randomUUID())).echo.net, undefined, "old ip hash never leaks");
-  // a short list with one of yours and one stranger's: always find the stranger
-  const mineE = JSON.stringify({ id: crypto.randomUUID(), uid: A, city: "Mine", country: "IN", ms: 2000, at: 1 });
-  const theirs = JSON.stringify({ id: crypto.randomUUID(), uid: B, city: "Theirs", country: "IN", ms: 2000, at: 1 });
-  lists.echoes = [mineE, mineE, mineE, mineE, theirs];
-  for (let i = 0; i < 10; i++) assert.equal((await get(A)).echo?.city, "Theirs", "stranger found every time");
-  // once you've matched someone, "Hold again" doesn't bring the same hold back
-  const theirsId = JSON.parse(theirs).id;
-  assert.equal((await get(A, `&skip=${theirsId},not-an-id`)).echo, null, "already matched: skipped");
-  lists.echoes = saved;
-
-  // --- per-network limit: generous, and a blocked hold can be retried later
-  for (const m of [minute(), minute() + 1]) kv[`rl:9.9.9.9:${m}`] = "60";
-  const H2 = crypto.randomUUID(), C = crypto.randomUUID(), before = lists.echoes.length;
-  assert.equal((await post({ uid: C, ms: 2000, holdId: H2 }, "9.9.9.9")).status, 429, "61st hold this minute from one network");
-  for (const m of [minute(), minute() + 1]) delete kv[`rl:9.9.9.9:${m}`];
-  assert.equal((await post({ uid: C, ms: 2000, holdId: H2 }, "9.9.9.9")).status, 201, "same hold saved once the minute passes");
-  assert.equal(lists.echoes.length, before + 1);
+test("holds from before the pools move over once", async () => {
+  const saved = new Map(db); db.clear();
+  const [O, o] = [id(), id()];
+  db.set("echoes", [JSON.stringify({ id: o, uid: O, city: "Ambāla", country: "IN", ms: 11000, at: 5 }), "DELETE", JSON.stringify({ id: id(), city: "x" })]);
+  const { pool } = await GET(echoes);
+  assert.deepEqual(pool, [{ id: o, city: "Ambāla", country: "IN", ms: 5000, at: 5, m: mark(o, O) }]);
+  await send(hold, { uid: id(), holdId: id(), ms: 5000, echoId: o });
+  assert.equal((await POST(me, { uid: O })).news.length, 1, "their makers still hear about it");
+  db.clear(); saved.forEach((v, k) => db.set(k, v));
 });
 
 test("two strangers, live", async () => {
-  const go = (uid: string, t: string, more: object = {}, city = "Tokyo", country = "JP") =>
-    live.POST(req("/api/live", { method: "POST", body: JSON.stringify({ uid, t, ...more }), headers: { "x-vercel-ip-city": city, "x-vercel-ip-country": country } })).then((r) => r.json());
-  const id = () => crypto.randomUUID();
-  const [P, Q, R, S] = [id(), id(), id(), id()];
-  const [tp, tq, tr, ts, tp2] = [id(), id(), id(), id(), id()];
-  const totalBefore = Number(kv.total ?? 0);
+  type Go = { state: string; m?: string; o?: string; [k: string]: unknown };
+  const side = (uid = id(), t = id(), from = TOKYO as Record<string, string>) => {
+    let m: string | undefined, o: string | undefined;
+    const go = async (more: object = {}): Promise<Go> => { const r = await POST(live, { uid, t, kind: "hand", m, o, ...more }, from); m = r.m ?? m; o = r.o ?? o; return r; };
+    return { uid, t, go };
+  };
+  const P = side(), Q = side(id(), id(), LAGOS), R = side(), S = side();
+  const total = (await GET(world)).total;
 
-  // --- pairing
-  assert.equal((await go(P, tp, { word: "love" })).state, "waiting", "the first one waits");
-  assert.equal((await go(P, tp2)).state, "waiting", "never paired with your own other device");
-  assert.equal((await go(P, tp, { word: "love" })).state, "waiting", "nor with yourself");
-  assert.equal((await go(Q, tq, { word: "<b>hi</b>" }, "Lagos", "NG")).state, "paired", "the next one takes the one waiting");
-  assert.equal((await go(P, tp)).state, "paired", "and the waiting one learns it");
-  assert.equal((await go(R, tr)).state, "waiting", "a third waits for someone new");
-  assert.equal(kv[`pair:${tp}`], kv[`pair:${tq}`]);
+  assert.equal((await P.go({ word: "love" })).state, "waiting");
+  assert.equal((await side(P.uid).go()).state, "waiting", "never paired with your own other device");
+  assert.equal((await P.go({ word: "love" })).state, "waiting", "nor with yourself");
+  const w = (await GET(world)).hand;
+  assert.equal(w.m, mark(w.s, P.uid), "home shows someone is waiting, and P's own devices know it's P");
+  noUid(await GET(world), P.uid, P.t);
+  const first = await Q.go({ word: "<b>hi</b>" });
+  assert.equal(first.state, "paired");
+  noUid(first, P.uid, P.t);
+  assert.equal((await P.go()).state, "paired", "the waiting one learns it");
+  assert.equal((await R.go()).state, "waiting", "a third waits for someone new");
 
-  // --- holding hands: only together counts, from the later press
-  const mid = kv[`pair:${tp}`];
-  const m = JSON.parse(kv[`live:${mid}`]); m.at -= 10000; kv[`live:${mid}`] = JSON.stringify(m); // as if paired 10s ago
-  let r = await go(P, tp, { ms: 6000 });
+  later(0.001);
+  let r = await P.go({ ms: 3000 });
   assert.deepEqual([r.state, r.together], ["paired", 0], "holding alone doesn't count");
-  r = await go(Q, tq, { ms: 2000 });
-  assert.equal(r.holding, true, "Q sees P holding");
-  assert.ok(r.together >= 1900 && r.together < 2600, `together counts from Q's press, got ${r.together}`);
-  r = await go(Q, tq, { ms: 0 });
-  assert.equal(r.together, 0, "letting go starts it from zero");
-  r = await go(Q, tq, { ms: 5000 });
-  assert.equal(r.state, "done", "5 seconds together");
-  assert.deepEqual(r.them, { city: "Tokyo", country: "JP", word: "love" }, "Q sees P's town and word, nothing else");
-  r = await go(P, tp);
-  assert.deepEqual(r.them, { city: "Lagos", country: "NG", word: "hope" }, "P sees Q's; a word not on the list becomes hope");
-  await go(Q, tq);
-  assert.equal(Number(kv.total), totalBefore + 1, "counted in the world total once");
+  r = await Q.go({ ms: 2000 });
+  assert.equal(r.holding, true);
+  assert.ok((r.together as number) >= 1900 && (r.together as number) < 2600, `counts from the later press, got ${r.together}`);
+  assert.equal((await Q.go({ ms: 0 })).together, 0, "letting go starts it from zero");
+  assert.equal((await Q.go({ ms: 5000, o: mark((first.m)!, Q.t) })).together, 0, "you can't pass your own hand off as theirs");
+  later(0.002);
+  await P.go({ ms: 9000 });
+  r = await Q.go({ ms: 5000, o: first.o });
+  assert.deepEqual([r.state, r.them], ["done", { city: "Tokyo", country: "JP", word: "love" }]);
+  r = await P.go();
+  assert.deepEqual(r.them, { city: "Lagos", country: "NG", word: "hope" }, "a word that isn't on the list becomes hope");
+  await Q.go();
+  const after = await GET(world);
+  assert.equal(after.total, total + 1, "one more hold in the world, once");
+  assert.equal((await GET(hug)).hug.people, 2, "and the hug passed through both of them");
 
-  // --- leaving
-  assert.equal((await go(S, ts)).state, "paired", "S takes R, who was waiting");
-  assert.equal((await go(R, tr, { bye: true })).state, "gone");
-  assert.equal((await go(S, ts)).state, "gone", "S is told R left");
-  const [V, tv] = [id(), id()];
-  await go(V, tv);
-  assert.ok(kv.lobby, "V waits");
-  assert.equal((await get(A, "&lite=1")).liveWaiting, true, "the home page shows a stranger is waiting");
-  assert.equal((await get(V, "&lite=1")).liveWaiting, false, "but not to the one waiting");
-  await go(V, tv, { bye: true });
-  assert.equal(kv.lobby, undefined, "leaving frees the spot");
+  assert.equal((await S.go()).state, "paired", "S takes R, who was waiting");
+  await S.go();
+  assert.equal((await R.go({ bye: true })).state, "gone");
+  assert.equal((await S.go()).state, "gone", "S is told R left");
+  const V = side();
+  await V.go();
+  await V.go({ bye: true });
+  assert.equal((await GET(world)).hand, null, "leaving frees the spot");
+  assert.equal((await V.go()).state, "gone", "a poll that arrives after its own goodbye doesn't bring them back");
+  assert.equal((await GET(world)).hand, null, "so nobody is paired with someone who isn't there");
+  const [G, K] = [side(), side()];
+  await G.go(); await K.go();
+  const late = await G.go();
+  assert.equal(late.state, "paired");
+  await G.go({ bye: true });
+  assert.equal((await G.go({ ms: 2000 })).state, "gone");
+  assert.equal((await K.go()).state, "gone", "nor does a late poll bring them back once paired");
 
-  // --- nobody came in 5 seconds: people with notifications on are invited, not too often
-  const [W, X, Y, Z, tx, ty] = [id(), id(), id(), id(), id(), id()];
-  assert.equal((await push.POST(req("/api/push", { method: "POST", body: JSON.stringify({ uid: W, sub: fakeSub("w") }) }))).status, 200);
-  for (const [k, v] of Object.entries(hashes[`pushes:${W}`])) hashes[`pushes:${W}`][k] = v.replace("https://", "http://");
-  assert.ok(sets.pushers.has(W), "subscribing adds you to the invite list");
-  sets.pushers = new Set([W, X, Z]); // Z's notifications expired long ago (no subscriptions left)
-  const hits = pushed.length;
-  await go(X, tx);
-  assert.equal(pushed.length, hits, "no invites in the first 5 seconds");
-  const l = JSON.parse(kv.lobby); l.since -= 6000; kv.lobby = JSON.stringify(l);
-  await go(X, tx);
-  assert.equal(pushed.length, hits + 1, "W invited; X never invites themselves");
-  assert.ok(!sets.pushers.has(Z), "someone with no subscriptions left is dropped from the list");
-  await go(X, tx);
-  await go(X, tx);
-  assert.equal(pushed.length, hits + 1, "one invite per wait");
-  await go(X, tx, { bye: true });
-  await go(Y, ty);
-  const l2 = JSON.parse(kv.lobby); l2.since -= 6000; kv.lobby = JSON.stringify(l2);
-  await go(Y, ty);
-  assert.equal(pushed.length, hits + 1, "W isn't invited again within 3 hours");
-  assert.equal((await go(X, id())).state, "paired", "X comes back and finds Y");
-  assert.equal((await go(X, "nope")).error, "bad id");
+  // heartbeats: a separate spot; you feel theirs as soon as you're paired
+  const X = side(), Y = side();
+  assert.equal((await X.go({ kind: "heart" })).error, "no heartbeat");
+  await X.go({ kind: "heart", bpm: 60 });
+  assert.equal((await V.go({ t: id() })).state, "waiting", "hands never meet hearts");
+  assert.equal((await Y.go({ kind: "heart", bpm: 90 })).bpm, 60);
+  assert.equal((await X.go({ kind: "heart", bpm: 60 })).bpm, 90);
+
+  // nobody came in 5 seconds: people with notifications on are asked, not too often
+  const W = id(), Z = id(), N = side();
+  db.set("pushers", new Set([N.uid, Z])); // Z's subscriptions expired long ago
+  subscribe(W, "w");
+  db.delete("lobby:hand");
+  const hits = pushed;
+  await N.go();
+  assert.equal(pushed, hits, "nobody is asked in the first 5 seconds");
+  later(0.0017);
+  await N.go();
+  assert.equal(pushed, hits + 1, "W is asked; N never asks themselves");
+  assert.ok(!(db.get("pushers") as Set<string>).has(Z), "someone with no subscriptions left is dropped");
+  await N.go({ bye: true });
+  const M = side();
+  await M.go(); later(0.0017); await M.go();
+  assert.equal(pushed, hits + 1, "W isn't asked again within 3 hours");
+  assert.equal((await send(live, { uid: W, t: "nope" })).status, 400);
+});
+
+test("the unbroken hug", async () => {
+  for (const k of ["hug", "hug:tail", "hug:new:1", "hug:1:who", "hug:1:lands"]) db.delete(k);
+  const [A, B, C] = [id(), id(), id()], h = id();
+  assert.equal((await GET(hug)).hug, null);
+  assert.equal((await send(hug, { uid: A, holdId: h, ms: 3000 })).status, 400, "it needs all 5 seconds");
+  assert.deepEqual(await POST(hug, { uid: A, holdId: h, ms: 5000, town: 1 }), { ok: true, from: null, people: 1 }, "A starts it");
+  assert.equal((await send(hug, { uid: A, holdId: h, ms: 5000 })).status, 200, "a retry is fine");
+  assert.equal((await send(hug, { uid: A, holdId: id(), ms: 5000 })).status, 409, "a second hold has to wait");
+  assert.deepEqual((await POST(hug, { uid: B, holdId: id(), ms: 5000 })).from, { city: "Ichikawa", country: "JP" }, "B takes it from A");
+  assert.equal((await POST(me, { uid: A })).news[0].k, "hug");
+  let g = await GET(hug);
+  assert.deepEqual([g.hug.n, g.hug.people, g.hug.lands, g.hug.holds, g.hug.city], [1, 2, 2, 2, "Lagos"]);
+  assert.deepEqual(g.tail.map((s: unknown[]) => s.slice(0, 4)), [["Lagos", "NG", 6.45, 3.39], ["Ichikawa", "JP", 35.72, 139.93]]);
+  noUid(g, A, B);
+
+  later(13);
+  await POST(hug, { uid: A, holdId: id(), ms: 5000, town: 1 });
+  g = await GET(hug);
+  assert.deepEqual([g.hug.people, g.hug.lands, g.hug.holds], [2, 2, 3], "after 12 hours you can hold it again; you're still one person");
+
+  // nobody for 24 hours: it breaks, and the next person starts a new one
+  subscribe(A, "a");
+  db.delete(`nudged:${A}`);
+  later(16);
+  let hits = pushed;
+  await GET(cron);
+  assert.ok(pushed > hits, "8 hours left: people are asked to come");
+  hits = pushed;
+  await GET(cron);
+  assert.equal(pushed, hits, "once");
+  later(9);
+  const both = await Promise.all([POST(hug, { uid: C, holdId: id(), ms: 5000 }), POST(hug, { uid: B, holdId: id(), ms: 5000 })]);
+  g = await GET(hug);
+  assert.deepEqual([g.hug.n, g.hug.people, g.tail.length], [2, 2, 2], "two people at once start only one new hug");
+  assert.equal(both.filter((x) => x.from === null).length >= 1, true);
+  assert.deepEqual(g.past.map((p: { n: number; people: number }) => [p.n, p.people]), [[1, 2]], "the broken one is remembered");
+});
+
+test("the 3am sky", async () => {
+  const [N, F, D] = [id(), id(), id()];
+  // local hour for a clock 5½ hours ahead of UTC, wherever the test runs: move time to 21:40 UTC = 3:10 there
+  shift += (21 * 60 + 40 - (new Date(Date.now()).getUTCHours() * 60 + new Date(Date.now()).getUTCMinutes())) * 60e3;
+  const h = 3 + 10 / 60;
+  const n = await POST(me, { uid: N, h, town: KALKA }), f = await POST(me, { uid: F, h });
+  assert.equal((await POST(me, { uid: D, h: 14 })).light, null, "in the daytime you aren't a light");
+  await POST(me, { uid: N, h, town: KALKA });
+  let s = await GET(sky);
+  assert.equal(s.awake, 2);
+  const l = s.lights.find((x: { l: unknown[] }) => x.l[0] === n.light).l;
+  assert.deepEqual(l.slice(1), ["Kalka", "IN", 30.84, 76.94, 330]);
+  noUid(s, N, F);
+
+  assert.equal((await POST(sky, { uid: F, holdId: id(), to: n.light, ms: 2000, h })).from, f.light);
+  assert.equal((await POST(sky, { uid: F, holdId: id(), to: n.light, ms: 2000, h })).again, true, "once a night");
+  assert.equal((await POST(sky, { uid: D, holdId: id(), to: n.light, ms: 1000, h: 14 })).from, null, "warmth from the day side has no light");
+  assert.equal((await POST(sky, { uid: N, holdId: id(), to: n.light, ms: 1000, h })).gone, true, "not to yourself");
+  assert.equal((await send(sky, { uid: D, to: "x", ms: 1000 })).status, 400);
+  assert.deepEqual((await POST(me, { uid: N })).news.map((x: { k: string }) => x.k), ["warm", "warm"]);
+  s = await GET(sky);
+  assert.deepEqual(s.threads.map((t: unknown[]) => t.slice(0, 2)), [[null, n.light], [f.light, n.light]]);
+  later(0.1);
+  assert.equal((await GET(sky)).awake, 0, "gone quiet: still in the sky, no longer counted as awake");
+  assert.notEqual((await POST(me, { uid: N, h: 3.3 + 24 % 24 })).light, null);
+  later(24);
+  assert.notEqual((await POST(me, { uid: N, h, town: KALKA })).light, n.light, "a new night, a new light");
+});
+
+test("places, push addresses, forgetting, and a full database", async () => {
+  assert.deepEqual(await GET(place, "?lat=30.84&lon=76.94"), { id: KALKA, city: "Kalka", country: "IN" });
+  assert.equal((await GET(place, "?lat=35.72&lon=139.93")).city, "Ichikawa");
+  assert.equal((await GET(place, "?lat=0&lon=-30")).id, null, "the middle of the ocean");
+  assert.equal((await GET(place, "?lat=999&lon=0")).error, "bad coordinates");
+
+  const U = id(), keys = { p256dh: "a", auth: "b" };
+  for (const endpoint of ["http://fcm.googleapis.com/x", "https://evil.example/x", "https://googleapis.com.evil.example/x", "nope"])
+    assert.equal((await send(push, { uid: U, sub: { endpoint, keys } })).status, 400, endpoint);
+  for (const endpoint of ["https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/x", "https://updates.push.services.mozilla.com/x"])
+    assert.equal((await send(push, { uid: U, sub: { endpoint, keys } })).status, 200, endpoint);
+
+  await send(hold, { uid: U, holdId: id(), ms: 2345 });
+  await POST(me, { uid: U, h: 3 });
+  assert.ok([...db].some(([, v]) => JSON.stringify(v instanceof Map || v instanceof Set ? [...v] : v).includes(U)));
+  assert.equal((await send(forget, { uid: U })).status, 200);
+  assert.ok(!(await GET(echoes)).pool.some((e: { ms: number }) => e.ms === 2345), "their hold is gone");
+  for (const [k, v] of db) assert.ok(!k.includes(U) && !JSON.stringify(v instanceof Map || v instanceof Set ? [...v] : v).includes(U), `${k} still has them`);
+
+  full.on = true;
+  const r = await send(hold, { uid: U, holdId: id(), ms: 2000 });
+  assert.deepEqual([r.status, (await r.json()).full], [503, true], "the month's free commands are used up: say so, calmly");
+  full.on = false;
+});
+
+test("it stays cheap: the free database allows 500,000 commands a month", async () => {
+  const cost = async (f: () => Promise<unknown>) => { const n = used.n; await f(); return used.n - n; };
+  const [A, B] = [id(), id()];
+  await send(hold, { uid: A, holdId: id(), ms: 1500 });
+  const e = (await GET(echoes)).pool.find((x: { m: string; id: string }) => x.m === mark(x.id, A));
+  assert.equal(await cost(() => GET(world)), 1);
+  assert.equal(await cost(() => world.GET(new Request("http://x/api"))), 0, "asked again within 4 seconds: answered from memory");
+  assert.equal(await cost(() => GET(echoes)), 1);
+  assert.ok(await cost(() => GET(sky)) <= 2);
+  assert.ok(await cost(() => POST(me, { uid: B })) <= 1);
+  assert.ok(await cost(() => send(hold, { uid: B, holdId: id(), ms: 1500, echoId: e.id })) <= 9);
+  db.delete("lobby:hand");
+  const [p, q] = [{ uid: A, t: id() }, { uid: B, t: id() }];
+  await POST(live, p);
+  assert.equal(await cost(() => POST(live, p)), 1, "waiting");
+  const m = await POST(live, q);
+  assert.equal(await cost(() => POST(live, { ...q, m: m.m, o: m.o, ms: 100 })), 2, "holding hands");
 });

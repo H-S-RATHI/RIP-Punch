@@ -1,0 +1,189 @@
+"use client";
+/* What every page shares: who you are, where you are, what's happening in the world, what happened to you, and a safe way
+   to send things on bad connections. Lives in the layout, so it stays while you move between pages. */
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { cachedTown, call, get, hourNow, isMine, locate, myId, raw, set, setRaw, sleep, uuid, type Town } from "../lib/client";
+import type { News } from "../lib/rules";
+import type { Place } from "../lib/place";
+
+type Who = { s: number; m: string } | null;
+export type World = { now: number; total: number; hand: Who; heart: Who };
+export type Answer = { ok: boolean; status: number; data: Record<string, unknown> };
+type Item = { url?: string; body: { holdId: string } & Record<string, unknown>; at: number };
+type Bell = NotificationPermission | "unsupported";
+
+const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+const DAY = 86400000;
+
+/* Outbox: holds on their way to the server, kept on this device so a frozen or dropped connection never loses one.
+   Sending one twice is safe: each has a holdId and the server saves it once. */
+const outbox = () => get<Item[]>("outbox", []);
+const unqueue = (holdId: string) => set("outbox", outbox().filter((p) => p.body.holdId !== holdId));
+
+const canPush = () => Boolean(VAPID) && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+/* give the server this browser's push address */
+async function subscribe(uid: string) {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: VAPID }));
+  await call("/api/push", { uid, sub: sub.toJSON() });
+}
+
+function useProvider() {
+  const [uid, setUid] = useState("");
+  const [town, setTown] = useState<Town | null>(null); // from your device's location
+  const [guess, setGuess] = useState<Place | null>(null); // the server's rough guess, from your connection
+  const [geo, setGeo] = useState<"" | "denied" | "unavailable">("");
+  const [world, setWorld] = useState<World | null>(null);
+  const [near, setNear] = useState({ hand: false, heart: false }); // a stranger (not another device of yours) is waiting live
+  const [news, setNews] = useState<News[]>([]); // what happened that this device hasn't shown yet
+  const [light, setLight] = useState<string | null>(null); // your light in tonight's sky
+  const [state, setState] = useState<"ok" | "offline" | "closed" | "full">("ok");
+  const [save, setSave] = useState<{ s: "" | "saving" | "slow" | "saved" | "refused"; why?: string }>({ s: "" });
+  const [bell, setBell] = useState<Bell>("unsupported");
+  const [link, setLink] = useState(""); // someone opened a "this device is me too" link: waiting for a yes
+  const [skew, setSkew] = useState(0); // how far this device's clock is behind the server's
+  const id = useRef(""), townRef = useRef<Town | null>(null), geoWait = useRef<Promise<unknown>>(Promise.resolve());
+  const flushing = useRef(false), waiting = useRef(new Map<string, (a: Answer) => void>());
+
+  const api = useMemo(() => {
+    const pulse = async () => {
+      const r = await call("/api/world", undefined, 1);
+      if (!r) return setState((s) => (s === "ok" && !navigator.onLine ? "offline" : s));
+      const d = await r.json().catch(() => null);
+      if (r.status === 503) return setState(d?.full ? "full" : "closed");
+      if (!r.ok || !d) return;
+      setState("ok"); setWorld(d); setSkew(d.now - Date.now());
+      const not = async (w: Who) => !!w && !(await isMine(w.s, w.m, id.current));
+      setNear({ hand: await not(d.hand), heart: await not(d.heart) });
+    };
+    const mine = async () => {
+      if (!id.current) return;
+      const r = await call("/api/me", { uid: id.current, town: townRef.current?.id, h: hourNow() }, 1);
+      const d = r?.ok ? await r.json().catch(() => null) : null;
+      if (!d) return;
+      setGuess(d.you); setLight(d.light); setSkew(d.now - Date.now());
+      const seen = Number(raw("seen") ?? 0);
+      setNews((was) => { const fresh = (d.news as News[]).filter((h) => h.at > seen && !was.some((x) => x.at === h.at)); return fresh.length ? [...fresh, ...was].slice(0, 20) : was; });
+    };
+
+    /* Send what's in the outbox, patiently: connections from some mobile networks to Hold On freeze for 5-30s at times,
+       so each try waits up to 20s, with a growing pause between tries. Rests while the page is hidden and carries on when
+       it's back, when the internet comes back, or on the next visit. */
+    const flush = async () => {
+      if (flushing.current) return;
+      flushing.current = true;
+      try {
+        for (let fails = 0; outbox().length > 0 && document.visibilityState === "visible"; ) {
+          const next = outbox()[0], done = (a: Answer) => { waiting.current.get(next.body.holdId)?.(a); waiting.current.delete(next.body.holdId); };
+          if (Date.now() - next.at > DAY) { unqueue(next.body.holdId); done({ ok: false, status: 0, data: {} }); continue; } // a day old: let it go
+          setSave((s) => (s.s === "slow" ? s : { s: "saving" }));
+          const slow = setTimeout(() => setSave({ s: "slow" }), 6000);
+          const r = await call(next.url ?? "/api/hold", next.body, 1, 20000);
+          clearTimeout(slow);
+          const data = ((await r?.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+          if (r && r.status !== 429 && r.status < 500) {
+            unqueue(next.body.holdId); // saved, or refused for good (and the server says why)
+            fails = 0;
+            setSave(r.ok ? { s: outbox().length ? "saving" : "saved" } : { s: "refused", why: String(data.error ?? "This hold couldn't be saved.") });
+            done({ ok: r.ok, status: r.status, data });
+            continue;
+          }
+          fails++;
+          if (data.full) setState("full");
+          setSave({ s: "slow" });
+          await sleep(data.full ? 120000 : Math.min(5000 * fails, 15000));
+        }
+      } finally {
+        flushing.current = false;
+      }
+    };
+    /* only if your town isn't known yet: give the location lookup a moment, so strangers see your real town */
+    const placed = async () => { if (!townRef.current) await Promise.race([geoWait.current, sleep(2500)]); return townRef.current; };
+    /* resolves when the server has it: that can take a while, so never make anyone wait for it */
+    const send = async (url: string, body: Record<string, unknown>) => {
+      const holdId = uuid();
+      setSave({ s: "saving" });
+      await placed();
+      const answer = new Promise<Answer>((ok) => waiting.current.set(holdId, ok));
+      set("outbox", [...outbox(), { url, body: { uid: id.current, holdId, town: townRef.current?.id, ...body }, at: Date.now() }].slice(-20));
+      flush();
+      return answer;
+    };
+    return { pulse, mine, flush, send, placed };
+  }, []);
+
+  useEffect(() => {
+    setUid((id.current = myId()));
+    const m = location.hash.match(/^#me=([0-9a-f-]{36})$/i);
+    if (m) {
+      history.replaceState(null, "", location.pathname); // so the private link never gets shared by accident
+      if (m[1] !== id.current) setLink(m[1]);
+    }
+    // ask for location on every visit until it's allowed (once allowed, the browser stops asking)
+    const cached = cachedTown();
+    if (cached) setTown((townRef.current = cached));
+    geoWait.current = locate().then((g) => { if (typeof g === "string") setGeo(g); else { setTown((townRef.current = g)); setGeo(""); } });
+
+    // live updates: every 20-30 seconds while the page is on screen, slower when nobody touches it, never when hidden
+    let touched = Date.now(), lastWorld = 0, lastMine = 0;
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now(), idle = now - touched, k = idle > 3 * 60e3 ? 3 : 1;
+      if (idle > 20 * 60e3) return;
+      if (now - lastWorld >= 20e3 * k) { lastWorld = now; api.pulse(); }
+      if (now - lastMine >= 30e3 * k) { lastMine = now; api.mine(); }
+      api.flush();
+    };
+    const back = () => { touched = Date.now(); lastWorld = lastMine = 0; tick(); };
+    const touch = () => { const asleep = Date.now() - touched > 20 * 60e3; touched = Date.now(); if (asleep) back(); };
+    tick();
+    const t = setInterval(tick, 5000);
+    const visible = () => { if (document.visibilityState === "visible") back(); };
+    document.addEventListener("visibilitychange", visible);
+    const lost = () => setState("offline");
+    if (!navigator.onLine) lost();
+    addEventListener("online", back); addEventListener("offline", lost); addEventListener("pointerdown", touch, { passive: true }); addEventListener("keydown", touch);
+
+    // the service worker keeps the app on the device (opens fast, opens offline) and shows notifications
+    const told = () => { lastMine = 0; tick(); };
+    if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
+      navigator.serviceWorker.register(`/sw.js?v=${process.env.NEXT_PUBLIC_V}`).catch(() => {});
+      navigator.serviceWorker.addEventListener("message", told);
+      if (canPush()) {
+        setBell(Notification.permission);
+        if (Notification.permission === "granted") subscribe(id.current).catch(() => {}); // keep the server's copy fresh
+      }
+    }
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", visible);
+      removeEventListener("online", back); removeEventListener("offline", lost); removeEventListener("pointerdown", touch); removeEventListener("keydown", touch);
+      navigator.serviceWorker?.removeEventListener("message", told);
+    };
+  }, [api]);
+
+  return {
+    uid, town, geo, world, near, news, light, state, save, bell, link, ...api,
+    you: town ?? guess,
+    now: () => Date.now() + skew,
+    sawNews: () => { if (news.length) setRaw("seen", String(Math.max(...news.map((h) => h.at)))); }, // it's on the screen: don't show it on the next visit
+    clearNews: () => setNews([]),
+    clearSave: () => setSave({ s: "" }),
+    askBell: async () => {
+      const p = await Notification.requestPermission();
+      setBell(p);
+      if (p === "granted") await subscribe(uid).catch(() => {});
+    },
+    answerLink: (yes: boolean) => {
+      if (yes) { setRaw("uid", link); setUid((id.current = link)); api.mine(); }
+      setLink("");
+    },
+  };
+}
+
+export type App = ReturnType<typeof useProvider>;
+const Ctx = createContext<App>(null as unknown as App);
+export const useApp = () => useContext(Ctx);
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  return <Ctx.Provider value={useProvider()}>{children}</Ctx.Provider>;
+}

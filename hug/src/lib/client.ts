@@ -1,46 +1,71 @@
 /* Browser helpers shared by the pages. */
-import type { KeyboardEvent, MouseEvent, PointerEvent } from "react";
 import type { Place } from "./place";
 
-export const fmt = (ms: number) => `${(Math.max(0, ms) / 1000).toFixed(1)}s`;
-export const flag = (cc: string) => (/^[A-Z]{2}$/.test(cc) ? String.fromCodePoint(...[...cc].map((c) => 0x1f1a5 + c.charCodeAt(0))) : "");
-export const where = (p: Place) => `${p.city === "somewhere" ? "somewhere in the world" : p.city} ${flag(p.country)}`.trim();
-export const inWhere = (p: Place) => (p.city === "somewhere" ? "somewhere in the world" : `in ${where(p)}`); // "in Lagos 🇳🇬"
-export const ago = (t: number) => {
-  const m = Math.round((Date.now() - t) / 60000);
-  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
-};
-export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/* Storage that never throws. Private windows and some in-app browsers (Instagram, TikTok) forbid it: then things last
+   until the page closes. */
+const memory = new Map<string, string>();
+export const raw = (k: string): string | null => { try { return localStorage.getItem(k) ?? memory.get(k) ?? null; } catch { return memory.get(k) ?? null; } };
+export const setRaw = (k: string, v: string) => { memory.set(k, v); try { localStorage.setItem(k, v); } catch { /* memory only */ } };
+export const get = <T,>(k: string, or: T): T => { try { return (JSON.parse(raw(k) ?? "null") as T) ?? or; } catch { return or; } };
+export const set = (k: string, v: unknown) => setRaw(k, JSON.stringify(v));
 
-/* "You" = a random id kept in this browser. Opening /#me=<id> makes another device count as you too. */
-export function myId(): [string, boolean] {
-  const m = location.hash.match(/^#me=([0-9a-f-]{36})$/i);
-  if (m) {
-    localStorage.setItem("uid", m[1]);
-    history.replaceState(null, "", location.pathname); // so the private link never gets shared by accident
-    return [m[1], true];
-  }
-  let id = localStorage.getItem("uid");
-  if (!id) { id = crypto.randomUUID(); localStorage.setItem("uid", id); }
-  return [id, false];
+/* crypto.randomUUID is missing in older phones' browsers */
+export const uuid = (): string =>
+  crypto.randomUUID?.() ??
+  "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (+c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (+c / 4)))).toString(16));
+
+/* "You" = a random id kept in this browser. */
+export function myId(): string {
+  let id = raw("uid");
+  if (!id || !/^[0-9a-f-]{36}$/i.test(id)) setRaw("uid", (id = uuid()));
+  return id;
+}
+/* is this shared thing mine? Same formula as mark() in server.ts */
+export async function isMine(salt: string | number, mark: string, uid: string): Promise<boolean> {
+  if (!crypto.subtle) return false;
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${salt}:${uid.toLowerCase()}`));
+  return [...new Uint8Array(h)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("") === mark;
 }
 
-/* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile hotspots) */
-export async function call(url: string, init?: RequestInit, tries = 3, timeoutMs = 8000): Promise<Response | null> {
+export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/* fetch with a time limit, tried again on a timeout or dropped connection (slow mobile networks) */
+export async function call(url: string, body?: object, tries = 3, timeoutMs = 8000): Promise<Response | null> {
+  const init: RequestInit = body ? { method: "POST", body: JSON.stringify(body) } : {};
   for (let i = 0; i < tries; i++) {
     try { return await fetch(url, { ...init, signal: AbortSignal.timeout?.(timeoutMs) }); } catch { /* try again */ }
   }
   return null;
 }
 
-/* Where you are: the browser's position → a town name from a free lookup. Coordinates are rounded to ~1 km
-   for the lookup and then dropped; only the town name is kept (for a day, so holds made right away have it). */
-export type LocateResult = Place | "denied" | "unavailable";
-export function cachedPlace(): Place | null {
-  try {
-    const p = JSON.parse(localStorage.getItem("place") ?? "null");
-    return p && Date.now() - p.at < 86400000 ? { city: p.city, country: p.country } : null;
-  } catch { return null; }
+/* --- saying things --- */
+export const secs = (ms: number) => (Math.max(0, ms) / 1000).toFixed(1); // "4.0"
+export const n = (x: number) => x.toLocaleString("en");
+export const many = (x: number, one: string, more = `${one}s`) => `${n(x)} ${x === 1 ? one : more}`;
+let names: Intl.DisplayNames | undefined;
+export const land = (cc: string) => { try { return cc ? (names ??= new Intl.DisplayNames(["en"], { type: "region" })).of(cc) ?? cc : ""; } catch { return cc; } };
+export const somewhere = (p: Place) => !p.city || p.city === "somewhere";
+export const where = (p: Place) => (somewhere(p) ? land(p.country) || "somewhere in the world" : [p.city, land(p.country)].filter(Boolean).join(", "));
+export const inWhere = (p: Place) => (somewhere(p) && !p.country ? "somewhere in the world" : `in ${where(p)}`);
+export const ago = (ms: number) => {
+  const m = Math.round(Math.max(0, ms) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${many(Math.round(m / 1440), "day")} ago`;
+};
+export const left = (ms: number) => {
+  const m = Math.max(0, Math.ceil(ms / 60000));
+  return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;
+};
+export const hourNow = () => { const d = new Date(); return d.getHours() + d.getMinutes() / 60; };
+/* browsers only allow it once the page has been touched */
+export const buzz = (p: number | number[]) => { try { if (navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(p); } catch { /* not allowed here */ } };
+
+/* Where you are: the browser's position → our own server's list of towns. Coordinates are rounded to about 1 km, used
+   for that one lookup and not kept; only the town is (for a day, so holds made right away have it). */
+export type Town = Place & { id: number };
+export type LocateResult = Town | "denied" | "unavailable";
+export function cachedTown(): Town | null {
+  const p = get<(Town & { at: number }) | null>("place", null);
+  return p?.id && Date.now() - p.at < 86400000 ? { id: p.id, city: p.city, country: p.country } : null;
 }
 export function locate(): Promise<LocateResult> {
   return new Promise((done) => {
@@ -49,35 +74,14 @@ export function locate(): Promise<LocateResult> {
       async ({ coords: c }) => {
         // a computer with no GPS/Wi-Fi location only guesses from the internet connection: no better than ours
         if (c.accuracy > 20000) return done("unavailable");
-        const r = await call(`https://api-bdc.io/data/reverse-geocode-client?latitude=${c.latitude.toFixed(2)}&longitude=${c.longitude.toFixed(2)}&localityLanguage=en`, undefined, 2);
-        const d = await r?.json().catch(() => null);
-        const city = d?.city || d?.locality;
-        if (!city) return done("unavailable");
-        localStorage.setItem("place", JSON.stringify({ city, country: d.countryCode ?? "", at: Date.now() }));
-        done({ city, country: d.countryCode ?? "" });
+        const r = await call(`/api/place?lat=${c.latitude.toFixed(2)}&lon=${c.longitude.toFixed(2)}`, undefined, 2);
+        const t = (await r?.json().catch(() => null)) as Town | null;
+        if (!t?.id) return done("unavailable");
+        set("place", { ...t, at: Date.now() });
+        done(t);
       },
       (e) => done(e.code === e.PERMISSION_DENIED ? "denied" : "unavailable"),
       { timeout: 20000, maximumAge: 10 * 60 * 1000 },
     );
   });
-}
-
-/* press-and-hold for the big round button: finger, mouse, or keyboard (Space/Enter).
-   Pointer capture keeps the hold going when the finger drifts off the button. */
-export const holdable = (press: () => void, release: () => void) => ({
-  onPointerDown: (e: PointerEvent<HTMLElement>) => { e.currentTarget.setPointerCapture(e.pointerId); press(); },
-  onPointerUp: release,
-  onPointerCancel: release,
-  onKeyDown: (e: KeyboardEvent) => { if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); press(); } },
-  onKeyUp: (e: KeyboardEvent) => { if (e.key === " " || e.key === "Enter") release(); },
-  onContextMenu: (e: MouseEvent) => e.preventDefault(),
-});
-
-/* the share sheet on phones; copied to the clipboard elsewhere (then it returns true, so the page can say so) */
-export async function share(text: string): Promise<boolean> {
-  try {
-    if (navigator.share) await navigator.share({ text, url: location.origin });
-    else { await navigator.clipboard.writeText(`${text} ${location.origin}`); return true; }
-  } catch { /* share sheet closed */ }
-  return false;
 }
