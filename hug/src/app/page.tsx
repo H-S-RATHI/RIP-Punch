@@ -80,7 +80,7 @@ export default function Home() {
       <Pad
         id="echo" label={echo ? `Press and hold for ${secs(echo.ms)} seconds` : "Press and hold"} grip={hold.grip} disabled={!!done || echo === undefined}
         need={echo?.ms ?? MAX_MS} ms={hold.ms}
-        prints={done ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: done.echo ? 0.55 : 1, still: true }] : echo ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: 1, still: hold.on }] : []}
+        prints={done ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: done.echo ? 0.55 : 1, still: true }] : echo ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: 1, still: hold.on }] : echo === null ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: 0.45 }] : []}
       />
       <div className="tray">
         {done ? <><Tell /><div className="row">

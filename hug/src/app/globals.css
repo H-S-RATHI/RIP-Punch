@@ -70,7 +70,7 @@ button, a { touch-action: manipulation; }
 .page { display: grid; gap: 7px; justify-items: center; transform-origin: 50% -20px; animation: turn .32s var(--out); }
 @keyframes turn { from { opacity: 0; transform: perspective(700px) rotateX(-38deg); } }
 .say { font: 700 clamp(27px, 7.700vw, 35px)/1.06 var(--display); letter-spacing: .003em; text-wrap: balance; overflow-wrap: anywhere; }
-.more { color: var(--soft); max-width: 38ch; text-wrap: pretty; }
+.more { color: var(--soft); max-width: 38ch; text-wrap: balance; }
 .time { font: 800 92px/.8 var(--display); font-variant-numeric: tabular-nums; letter-spacing: -.01em; padding-top: 4px; }
 .time small { font-size: 27px; font-weight: 700; letter-spacing: 0; margin-left: 8px; }
 .row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 8px; }

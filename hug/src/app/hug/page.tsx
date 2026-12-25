@@ -49,7 +49,7 @@ export default function HugPage() {
 
   // the last five who held it, all hands in: the newest deepest
   const hands = lives || mine?.fresh ? Math.min(5, Math.max(hug?.holds ?? 0, 1)) : 0;
-  const prints = Array.from({ length: hands }, (_, i) => {
+  const prints = !hands ? [{ shape: "hand" as const, size: 0.7, dx: 0.015, turn: 0.08, depth: data ? 0.45 : 0 }] : Array.from({ length: hands }, (_, i) => { // nobody has it: a faint hand, where yours goes
     const a = (i * 144 + 38) * (Math.PI / 180); // far apart first, so even two or three look right
     return { shape: "hand" as const, size: 0.5, dx: Math.sin(a) * 0.39, dy: -Math.cos(a) * 0.39, turn: a + Math.PI, flip: i % 2 === 1, depth: 1 - i * 0.1, still: hold.on || !!mine };
   });
@@ -71,7 +71,7 @@ export default function HugPage() {
           ) : lives ? (
             <><p className="say">This hug has passed through {many(hug!.people, "person", "people")}{hug!.lands > 1 && ` in ${many(hug!.lands, "country", "countries")}`}.</p><p className="more">It's with <Someone at={hug!} /> now. Press and hold for 5 seconds to take it.</p></>
           ) : (
-            <><p className="say">{hug ? "The hug broke." : "There is no hug yet."}</p><p className="more">{hug ? `Nobody held it for 24 hours. It passed through ${many(hug.people, "person", "people")}. ` : ""}Press and hold for 5 seconds to start a new one.</p></>
+            <><p className="say">{hug ? "The hug broke." : "There is no hug yet."}</p><p className="more">{hug ? `Nobody held it for 24 hours. It passed through ${many(hug.people, "person", "people")}. ` : ""}Press and hold for 5 seconds to start {hug ? "a new" : "the first"} one.</p></>
           )}
         </Label>
         <Pad id="hug" label="Press and hold for 5 seconds to take the hug" grip={hold.grip} disabled={!!mine || !data} ms={mine?.fresh ? MAX_MS : hold.ms} prints={prints} />
