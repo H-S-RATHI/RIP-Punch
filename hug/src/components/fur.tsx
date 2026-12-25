@@ -1,12 +1,37 @@
 "use client";
-/* The one plush behind every page (lib/fur.ts), and the hooks pages use to press things into it. */
+/* The one ground behind every page (lib/fur.ts): the plush, or one of the other places it can turn into (lib/worlds.ts),
+   and the hooks pages use to press things into it. */
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Fur, type Mark } from "../lib/fur";
+import { groundOf, HOME, WHERE, type Ground, type World } from "../lib/worlds";
 import { get, set } from "../lib/client";
 
 let fur: Fur | null = null;
 const ready = new Set<() => void>();
 export const theFur = () => fur;
+
+/* --- places --- */
+let here: Ground = HOME;
+const html = () => document.documentElement;
+/* the place a hand waits in follows from its id, so it's the same for everybody. Only fur: if you asked for one look
+   (About page), or when this browser can't draw the others. */
+export const placeOf = (key: string): Ground => (get("still", false) || html().dataset.nofur !== undefined ? HOME : groundOf(key));
+export const inPlace = (key: string) => WHERE[placeOf(key).world]; // "in the snow"
+/* the bar at the top of the phone takes the place's colour too */
+export const tint = () => { const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'); if (bar) bar.content = getComputedStyle(html()).getPropertyValue("--fur").trim(); };
+function look(w: World) { if (w === "fur") delete html().dataset.world; else html().dataset.world = w; tint(); }
+/* go to a hand's place: the ground changes from the middle of the pad outwards, and the labels when it reaches them */
+export function usePlace(key: string | null | undefined) {
+  useEffect(() => {
+    if (!key) return;
+    const to = placeOf(key), r = document.querySelector(".pad")?.getBoundingClientRect(), slow = !!fur && !fur.calm && !!r;
+    if (to.world === here.world && to.seed === here.seed) return;
+    here = to;
+    if (r) fur?.go(to, r.left + scrollX + r.width / 2, r.top + scrollY + r.height / 2); else fur?.go(to);
+    const t = setTimeout(() => look(to.world), slow ? 260 : 0);
+    return () => { clearTimeout(t); look(here.world); };
+  }, [key]);
+}
 
 export function FurCanvas() {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -15,9 +40,11 @@ export function FurCanvas() {
     const el = ref.current!, calm = matchMedia("(prefers-reduced-motion: reduce)");
     const was = get<{ t: number; at: number } | null>("fur", null); // how much fur this phone could draw smoothly, tried again every week
     const f = new Fur(el, { tier: was && Date.now() - was.at < 7 * 86400e3 ? was.t : 0, onTier: (t) => set("fur", { t, at: Date.now() }) });
-    if (!f.ok) { document.documentElement.dataset.nofur = ""; return; } // no WebGL2 here: a picture of the fur instead
+    if (!f.ok) { html().dataset.nofur = ""; here = HOME; look("fur"); return; } // no WebGL2 here: a picture of the fur instead
     fur = f;
     f.calm = calm.matches;
+    here = { world: (html().dataset.world as World | undefined) ?? "fur", seed: Math.random() }; // FIRST_PLACE picked it before the page was painted
+    f.go(here); look(here.world);
     const size = () => f.resize(el.clientWidth, el.clientHeight);
     size(); setOn(true); ready.forEach((r) => r());
     const ro = new ResizeObserver(size); ro.observe(el);

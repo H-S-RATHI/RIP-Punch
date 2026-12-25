@@ -4,6 +4,7 @@ import { AppProvider } from "../components/app";
 import { FurCanvas } from "../components/fur";
 import { LinkAsk, Ribbon } from "../components/ui";
 import { named } from "../lib/meta";
+import { FIRST_PLACE } from "../lib/worlds";
 import "./globals.css";
 
 const text = Sofia_Sans({ subsets: ["latin", "latin-ext"], variable: "--text", display: "swap" });
@@ -22,7 +23,8 @@ export const viewport: Viewport = { themeColor: "#7d2c0c", width: "device-width"
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${text.variable} ${woven.variable}`}>
+    <html lang="en" className={`${text.variable} ${woven.variable}`} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: FIRST_PLACE }} /></head>
       <body>
         <FurCanvas />
         <AppProvider>

@@ -41,16 +41,20 @@ export const notify = (uid: string, note: Note) => patiently((async () => {
   if (first === "OK") await send(uid, note, 86400, subs as string[]);
 })());
 
-/* Ask a few random people with notifications on to come. `what` + `every` = nobody is asked the same thing more often. */
-export const invite = (from: string, count: number, what: string, every: number, note: Note, ttl: number) => patiently((async () => {
-  const [who] = await redis(["SRANDMEMBER", "pushers", count + 1]);
-  const picks = ((who as string[] | null) ?? []).filter((x) => x !== from).slice(0, count);
-  const free = await redis(...picks.map((x) => ["SET", `${what}:${x}`, 1, "EX", every, "NX"]));
-  const ask = picks.filter((_, i) => free[i] === "OK");
-  const subs = await redis(...ask.map((x) => ["HVALS", `pushes:${x}`]));
-  await Promise.all(ask.map(async (x, i) => {
+/* Ask these people to come. `what` + `every` = nobody is asked the same thing more often. → how many were asked */
+export async function ask(who: string[], what: string, every: number, note: Note, ttl: number): Promise<number> {
+  const free = await redis(...who.map((x) => ["SET", `${what}:${x}`, 1, "EX", every, "NX"]));
+  const now = who.filter((_, i) => free[i] === "OK"), subs = await redis(...now.map((x) => ["HVALS", `pushes:${x}`]));
+  await patiently(Promise.all(now.map(async (x, i) => {
     const s = (subs[i] as string[] | null) ?? [];
     if (!s.length) await redis(["SREM", "pushers", x]); // their subscriptions expired: stop asking them
     else await send(x, note, ttl, s).catch(() => {});
-  }));
+  })));
+  return subs.filter((s) => (s as string[] | null)?.length).length;
+}
+
+/* …or a few random ones with notifications on */
+export const invite = (from: string, count: number, what: string, every: number, note: Note, ttl: number) => patiently((async () => {
+  const [who] = await redis(["SRANDMEMBER", "pushers", count + 1]);
+  await ask(((who as string[] | null) ?? []).filter((x) => x !== from).slice(0, count), what, every, note, ttl);
 })());

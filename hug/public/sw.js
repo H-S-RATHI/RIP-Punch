@@ -4,7 +4,7 @@
    components/app.tsx), so it keeps fresh copies and throws the old ones away.
    Notifications: shown without a sound at night, and open the right page when tapped. */
 const V = new URL(self.location).searchParams.get("v") || "0";
-const PAGES = ["/", "/live", "/hug", "/sky", "/heart", "/about"];
+const PAGES = ["/", "/live", "/hug", "/sky", "/heart", "/you", "/about"];
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();

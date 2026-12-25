@@ -1,11 +1,13 @@
 "use client";
-/* The Unbroken Hug: one hug for the whole world. Everyone who holds it leaves a hand in the fur; press in the middle for
-   5 seconds to take it from the last stranger. If nobody does for 24 hours, it breaks. */
+/* The Unbroken Hug: one hug for the whole world. Everyone who holds it leaves a hand here; press in the middle for
+   5 seconds to take it from the last stranger. If nobody does for 24 hours, it breaks. It moves to another place each time
+   it's passed on, the same one for everybody. While it's in your arms the page says so, and lets you give it back. */
 import { useEffect, useState } from "react";
 import { useApp } from "../../components/app";
+import { placeOf, usePlace } from "../../components/fur";
 import { Saving, Share } from "../../components/holds";
 import { Btn, Header, Label, Pad, Someone, Tape, useHold } from "../../components/ui";
-import { ago, call, get, left, many, n, secs, set } from "../../lib/client";
+import { ago, call, get, isMine, lasted, left, many, n, secs, set } from "../../lib/client";
 import { LAND, MAP } from "../../data/land";
 import { HUG_AGAIN_MS, HUG_LIFE_MS, MAX_MS, type Hug, type PastHug } from "../../lib/rules";
 import type { Stop } from "../api/hug/route";
@@ -13,15 +15,20 @@ import type { Place } from "../../lib/place";
 
 type Data = { now: number; hug: Hug | null; tail: Stop[]; past: PastHug[] };
 type Mine = { until: number; people: number; from: Place | null; fresh?: boolean };
+/* it's somewhere else every time it's passed on */
+const spotOf = (h: Hug | null, more = 0) => `hug ${h?.n ?? 0} ${(h?.holds ?? 0) + more}`;
 
 export default function HugPage() {
   const app = useApp();
   const [data, setData] = useState<Data | null>(null);
-  const [mine, setMine] = useState<Mine | null>(null); // you've held it today
+  const [held, setMine] = useState<Mine | null>(null); // you've held it here in the last 12 hours
   const [early, setEarly] = useState(0);
+  const [with_, setWith] = useState(0); // it's in your arms, since this moment
+  const [gave, setGave] = useState(0); // you gave it back: the shared answer still says it's with you, for a few seconds
   const [, tick] = useState(0); // the countdown moves
 
-  const load = async () => { const d = await (await call("/api/hug"))?.json().catch(() => null); if (d?.tail) setData(d); };
+  const load = async () => { const d = await (await call("/api/hug"))?.json().catch(() => null) as Data | null; if (d?.tail) setData(d); };
+  useEffect(() => { const h = data?.hug; if (h?.m && app.uid) isMine(h.last, h.m, app.uid).then((yes) => setWith(yes ? h.last : 0)); else setWith(0); }, [data, app.uid]);
   useEffect(() => {
     load();
     const m = get<Mine | null>("hugged", null);
@@ -30,12 +37,14 @@ export default function HugPage() {
     return () => { clearInterval(a); clearInterval(b); };
   }, []);
 
-  const hug = data?.hug ?? null, now = app.now();
+  const hug = data?.hug ?? null, now = app.now(), stale = !!gave && hug?.last === gave;
   const lives = !!hug && now - hug.last < HUG_LIFE_MS, over = hug ? hug.last + HUG_LIFE_MS - now : 0;
+  const mineNow = !!with_ && !stale && lives, before = data?.tail[1]; // whose arms it was in before yours
+  const mine = held ?? (mineNow && with_ + HUG_AGAIN_MS > now ? { until: with_ + HUG_AGAIN_MS, people: hug!.people, from: null } as Mine : null); // it came to you while you held hands live
   const keep = (m: Mine) => { setMine(m); set("hugged", m); };
 
   const hold = useHold({
-    need: MAX_MS, ready: !!app.uid && !!data && !mine,
+    need: MAX_MS, ready: !!app.uid && !!data && !mine && !stale,
     start: () => { setEarly(0); app.clearSave(); },
     early: setEarly,
     done: async (ms) => {
@@ -46,26 +55,37 @@ export default function HugPage() {
       setTimeout(load, 13000); // the shared answer is up to 12 seconds old
     },
   });
+  const giveBack = async () => {
+    setGave(hug!.last); setMine(null); set("hugged", null); hold.reset();
+    const a = await app.send("/api/hug", { back: true });
+    if (!a.data.ok) setGave(0); // someone has just taken it
+    setTimeout(load, a.data.ok ? 13000 : 0);
+  };
+  usePlace(data && spotOf(hug, mine?.fresh && !mineNow ? 1 : 0));
 
   // the last five who held it, all hands in: the newest deepest
-  const hands = lives || mine?.fresh ? Math.min(5, Math.max(hug?.holds ?? 0, 1)) : 0;
+  const hands = (lives && !stale) || mine?.fresh ? Math.min(5, Math.max(hug?.holds ?? 0, 1)) : 0;
   const prints = !hands ? [{ shape: "hand" as const, size: 0.7, dx: 0.015, turn: 0.08, depth: data ? 0.45 : 0 }] : Array.from({ length: hands }, (_, i) => { // nobody has it: a faint hand, where yours goes
     const a = (i * 144 + 38) * (Math.PI / 180); // far apart first, so even two or three look right
-    return { shape: "hand" as const, size: 0.5, dx: Math.sin(a) * 0.39, dy: -Math.cos(a) * 0.39, turn: a + Math.PI, flip: i % 2 === 1, depth: 1 - i * 0.1, still: hold.on || !!mine };
+    return { shape: "hand" as const, size: 0.5, dx: Math.sin(a) * 0.39, dy: -Math.cos(a) * 0.39, turn: a + Math.PI, flip: i % 2 === 1, depth: 1 - i * 0.1, still: hold.on || !!mine?.fresh };
   });
   return (
     <>
       <main className="stage peek">
         <Header />
-        <Label turn={hold.on ? "on" : mine ? `mine${mine.fresh}` : early ? "early" : !data ? "wait" : `${lives}`}>
+        <Label turn={hold.on ? "on" : stale ? "gave" : mine?.fresh ? "fresh" : early ? "early" : mineNow ? "with" : mine ? "mine" : !data ? "wait" : `${lives}`}>
           {hold.on ? (
             <><p className="time" aria-hidden>{secs(hold.ms)}<small>seconds</small></p><p className="more">The hug needs all 5. Don't let go.</p></>
+          ) : stale ? (
+            <><p className="say">{before ? "You gave the hug back." : "You let the hug go."}</p><p className="more">{before ? <>It's with <Someone at={{ city: before[0], country: before[1] }} /> again. <Saving /></> : <>Anyone can start a new one. <Saving /></>}</p></>
           ) : mine?.fresh ? (
             <><p className="say">The hug is with you now.</p><p className="more">{mine.from ? <>It came from <Someone at={mine.from} />. You're person {n(mine.people)} to hold it. </> : "You started a new one. "}<Saving /></p></>
-          ) : mine ? (
-            <><p className="say">You've held this hug today.</p><p className="more">You can hold it again in {left(mine.until - Date.now())}. Holding hands live passes it on too.</p></>
           ) : early ? (
             <><p className="say">You let go at {secs(early)}.</p><p className="more">The hug needs all 5 seconds. Nothing is lost: take it again.</p></>
+          ) : mineNow ? (
+            <><p className="say">The hug is still in your arms.</p><p className="more">{mine ? `You've had it for ${lasted(now - with_)}. No need to hold again: it waits for the next stranger to take it.` : "Nobody has come for 12 hours. Press and hold for 5 seconds to keep it alive."}</p></>
+          ) : mine ? (
+            <><p className="say">The hug has moved on.</p><p className="more">{lives && hug!.last > mine.until - HUG_AGAIN_MS + 2000 ? <><Someone big at={hug!} /> took it {ago(now - hug!.last)}. </> : ""}You can hold it again in {left(mine.until - Date.now())}.</p></>
           ) : !data ? (
             <p className="say">Finding the hug</p>
           ) : lives ? (
@@ -74,12 +94,14 @@ export default function HugPage() {
             <><p className="say">{hug ? "The hug broke." : "There is no hug yet."}</p><p className="more">{hug ? `Nobody held it for 24 hours. It passed through ${many(hug.people, "person", "people")}. ` : ""}Press and hold for 5 seconds to start {hug ? "a new" : "the first"} one.</p></>
           )}
         </Label>
-        <Pad id="hug" label="Press and hold for 5 seconds to take the hug" grip={hold.grip} disabled={!!mine || !data} ms={mine?.fresh ? MAX_MS : hold.ms} prints={prints} />
+        <Pad id="hug" label="Press and hold for 5 seconds to take the hug" grip={hold.grip} disabled={!!mine || !data || stale} ms={mine?.fresh || (mineNow && mine) ? MAX_MS : hold.ms} prints={prints} />
         <div className="tray">
-          {mine && !hold.on && <div className="row">
-            {hug && <Share card={{ kind: "hug", line: "I kept the hug alive.", small: `It has passed through ${many(Math.max(hug.people, mine.people), "person", "people")}${hug.lands > 1 ? ` in ${many(hug.lands, "country", "countries")}` : ""}.` }} text={`One hug, passed from stranger to stranger. I'm one of the ${many(Math.max(hug.people, mine.people), "person", "people")} who kept it alive. If nobody holds it for 24 hours, it breaks. #HangInTherePunch`} />}
-            <Btn quiet href="/live">Pass it on, live</Btn></div>}
-          {lives && !hold.on && <p className="strip">{over < 6 * 3600e3 ? "It's about to break: " : "It breaks in "}{left(over)}{over < 6 * 3600e3 ? " left" : ""} unless someone holds it</p>}
+          {(mine || mineNow) && !hold.on && <div className="row">
+            {hug && mineNow && <Share path="/hug" children="Ask someone to take it" card={{ kind: "hug", ground: placeOf(spotOf(hug)), line: "The world's one hug is in my arms.", small: "Take it from me, before it breaks." }} text={`One hug, passed from stranger to stranger around the world, is in my arms right now. If nobody takes it from me in ${left(over)}, it breaks. #HangInTherePunch`} />}
+            {mineNow && <Btn quiet onClick={giveBack}>{before ? "Give it back" : "Let it go"}</Btn>}
+            {hug && mine && !mineNow && <Share card={{ kind: "hug", ground: placeOf(spotOf(hug)), line: "I kept the hug alive.", small: `It has passed through ${many(Math.max(hug.people, mine.people), "person", "people")}${hug.lands > 1 ? ` in ${many(hug.lands, "country", "countries")}` : ""}.` }} text={`One hug, passed from stranger to stranger. I'm one of the ${many(Math.max(hug.people, mine.people), "person", "people")} who kept it alive. If nobody holds it for 24 hours, it breaks. #HangInTherePunch`} />}
+            {!mineNow && <Btn quiet href="/live">Pass it on, live</Btn>}</div>}
+          {lives && !stale && !hold.on && <p className="strip">{over < 6 * 3600e3 ? "It's about to break: " : "It breaks in "}{left(over)}{over < 6 * 3600e3 ? " left" : ""} unless someone holds it</p>}
         </div>
       </main>
       <section className="sheet" aria-label="Where the hug has been">

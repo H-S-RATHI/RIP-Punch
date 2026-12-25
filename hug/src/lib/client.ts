@@ -51,6 +51,7 @@ export const ago = (ms: number) => {
   const m = Math.round(Math.max(0, ms) / 60000);
   return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${many(Math.round(m / 1440), "day")} ago`;
 };
+export const lasted = (ms: number) => ago(ms).replace("just now", "a moment").replace(" ago", ""); // "for 12 min"
 export const left = (ms: number) => {
   const m = Math.max(0, Math.ceil(ms / 60000));
   return m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` : `${m} min`;

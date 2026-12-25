@@ -3,10 +3,10 @@
    Shared by Two Strangers (hands) and the Heartbeat Handshake (hearts); each page draws it its own way. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useApp } from "./app";
-import { theFur } from "./fur";
-import type { Grip } from "./ui";
-import { buzz, call, get, set, sleep, uuid } from "../lib/client";
-import { MAX_MS } from "../lib/rules";
+import { theFur, usePlace } from "./fur";
+import { Btn, type Grip } from "./ui";
+import { buzz, call, get, lasted, set, sleep, uuid } from "../lib/client";
+import { inLine, MAX_MS } from "../lib/rules";
 import type { Place } from "../lib/place";
 
 export type Them = Place & { word: string; bpm?: number };
@@ -14,15 +14,21 @@ type Phase = "waiting" | "paired" | "done" | "gone" | "alone";
 type View = {
   phase: Phase; them: Them | null; bpm: number; holding: boolean; theyHold: boolean; slow: boolean; ms: number; // ms = held together so far
   lost: boolean; // the last stranger left before you held on, so it's already looking for another
+  match: string; // the match's id: where the two of you are
+  called: number; // how many people who stood in line have just been told to come
   grip: Grip; again: () => void;
 };
-const WAIT_MS = 60000; // nobody within a minute: offer something else
+const WAIT_MS = 60000, CALLED_MS = 150000; // nobody within a minute (longer when people in line are on their way): offer something else
 
 /* say = what the stranger gets from you (a word, or your heartbeat); keep = where this device remembers who it was */
 export function Together({ kind, say, keep, onDone, children }: { kind: "hand" | "heart"; say: { word?: string; bpm?: number }; keep: string; onDone?: (t: Them) => void; children: (v: View) => ReactNode }) {
   const { uid, town, pulse, placed } = useApp();
   const [round, setRound] = useState(0); // each round is a new search with a new ticket
   const [lost, setLost] = useState(false);
+  const [called, setCalled] = useState(0);
+  const [match, setMatch] = useState(""); // both of you are in the same place: it follows from the match
+  const [mine] = useState(uuid);
+  usePlace(match || mine);
   const [phase, setPhase] = useState<Phase>("waiting");
   const [them, setThem] = useState<Them | null>(null);
   const [bpm, setBpm] = useState(0);
@@ -52,7 +58,7 @@ export function Together({ kind, say, keep, onDone, children }: { kind: "hand" |
         const d = await r?.json().catch(() => null);
         if (!on) return;
         if (d?.state === "paired") {
-          if (!m) { buzz([40, 60, 40]); to("paired"); }
+          if (!m) { buzz([40, 60, 40]); to("paired"); setMatch(d.m); }
           ({ m, o } = d);
           setTheyHold(d.holding); setSlow(d.slow); setBpm(d.bpm ?? 0);
           together.current = { ms: d.together, at: performance.now() };
@@ -64,7 +70,10 @@ export function Together({ kind, say, keep, onDone, children }: { kind: "hand" |
           if (m && s.holding) return end("gone");
           on = false; return again(!!m); // they left before you held on: look for someone else right away
         }
-        else if (!m && Date.now() - t0 > WAIT_MS) { bye(); return end("alone"); }
+        else if (!m) {
+          if (d?.called) setCalled(d.called);
+          if (Date.now() - t0 > (d?.called ? CALLED_MS : WAIT_MS)) { bye(); return end("alone"); }
+        }
         // waiting: every 3s. Paired: every 1.5s, and right away when you press, let go or get there.
         await Promise.race([sleep(m ? 1500 : 3000), new Promise<void>((r) => (kick.current = r))]);
       }
@@ -104,6 +113,21 @@ export function Together({ kind, say, keep, onDone, children }: { kind: "hand" |
     },
     held: () => now.current.holding,
   };
-  const again = (lost = false) => { to("waiting"); setLost(lost); setThem(null); setTheyHold(false); setSlow(false); setMs(0); setBpm(0); setRound((r) => r + 1); };
-  return children({ phase, lost, them, bpm, holding, theyHold, slow, ms, grip, again: () => again() });
+  const again = (lost = false) => { to("waiting"); setLost(lost); setCalled(0); setThem(null); setTheyHold(false); setSlow(false); setMs(0); setBpm(0); setRound((r) => r + 1); };
+  return children({ phase, lost, called, match, them, bpm, holding, theyHold, slow, ms, grip, again: () => again() });
+}
+
+/* Nobody came: instead of looking again and again, stand in line. Whoever comes next, you're told the moment they do. */
+export function useLine(heart: boolean) {
+  const { diary, now, bell, askBell, stand } = useApp(), [busy, setBusy] = useState(false);
+  const since = inLine(diary ?? [], heart, now()), what = heart ? "to share a heartbeat" : "to hold hands";
+  const go = async (on: boolean) => { setBusy(true); if (on && bell === "default") await askBell(); await stand(heart, on); setBusy(false); };
+  return {
+    since,
+    say: since ? "You're in line." : "No one came this time.",
+    more: !since ? "Stand in line, and we'll tell you the moment someone comes. No need to keep looking."
+      : bell === "granted" ? `You've been in line for ${lasted(now() - since)}. You'll get a notification the moment someone comes ${what}. You can close Hold On.`
+      : `Notifications are off, so keep Hold On open: ${heart ? "Heart" : "Live"} gets a red knot the moment someone comes ${what}.`,
+    button: <Btn quiet={!!since} disabled={busy} onClick={() => go(!since)}>{since ? "Leave the line" : "Stand in line"}</Btn>,
+  };
 }

@@ -20,7 +20,8 @@ const [pushPort, silentPort] = [await listen(pushSrv), await listen(silent)];
 after(() => { server.close(); pushSrv.close(); silent.close(); });
 
 const api = (name: string) => import(`../src/app/api/${name}/route.ts`);
-const [world, echoes, me, hold, live, hug, sky, place, push, forget, cron] = await Promise.all(["world", "echoes", "me", "hold", "live", "hug", "sky", "place", "push", "forget", "cron/[slot]"].map(api));
+const [world, echoes, me, hold, live, hug, sky, place, push, forget, yours, cron] = await Promise.all(["world", "echoes", "me", "hold", "live", "hug", "sky", "place", "push", "forget", "yours", "cron/[slot]"].map(api));
+const { waiting, inLine } = await import("../src/lib/rules.ts");
 const { MATCHED } = await import("../src/lib/pool.ts");
 const { mark, kept } = await import("../src/lib/server.ts");
 
@@ -119,6 +120,50 @@ test("echo hold", async () => {
   assert.equal((await send(hold, { uid: C, holdId: id(), ms: 2000 }, LAGOS, "9.9.9.9")).status, 429);
 });
 
+test("your hand waits: only one, you can see it, and take it back", async () => {
+  const saved = new Map(db); db.clear();
+  const [A, B, h1] = [id(), id(), id()], diary = async (uid: string) => (await POST(me, { uid, all: true })).diary;
+  const pool = async () => (await GET(echoes)).pool as { id: string; m: string; free?: 1 }[];
+
+  // alone: hold again and again, and still only the first hand waits
+  assert.equal((await POST(hold, { uid: A, holdId: h1, ms: 5000 })).id, h1, "the hold keeps the id the page gave it");
+  assert.equal((await POST(hold, { uid: A, holdId: id(), ms: 5000 })).id, h1, "a second one doesn't leave another");
+  assert.deepEqual((await pool()).map((e) => [e.id, e.free]), [[h1, 1]]);
+  assert.equal((await GET(world)).total, 1, "and doesn't count as another hold");
+  assert.deepEqual(waiting(await diary(A), "hold").map((x) => [x.id, x.city]), [[h1, "Lagos"]]);
+  assert.deepEqual((await POST(me, { uid: A })).news, [], "what you did yourself isn't news");
+  await POST(hold, { uid: A, holdId: id(), ms: 5000, bpm: 70 });
+  assert.equal(waiting(await diary(A), "beat").length, 1, "a heartbeat waits beside it");
+  assert.deepEqual((await GET(echoes, `?id=${h1}`)).echo.city, "Lagos", "a link to this very hand");
+
+  // nobody else can take it back, or take over its id
+  assert.deepEqual((await POST(yours, { uid: B, back: [h1] })).holds, []);
+  await POST(hold, { uid: B, holdId: h1, ms: 5000 });
+  assert.equal((await pool()).length, 1);
+  assert.equal((await pool())[0].m, mark(h1, A));
+
+  // its maker can
+  assert.deepEqual((await POST(yours, { uid: A })).holds.map((x: { k: string; waits: boolean }) => [x.k, x.waits]).sort(), [["beat", true], ["hold", true]]);
+  assert.deepEqual((await POST(yours, { uid: A, back: [h1] })).holds.map((x: { k: string }) => x.k), ["beat"]);
+  assert.deepEqual(await pool(), []);
+  assert.deepEqual(waiting(await diary(A), "hold"), []);
+  assert.equal((await GET(echoes, `?id=${h1}`)).echo, null);
+  assert.equal((await POST(hold, { uid: B, holdId: id(), ms: 2000, echoId: h1 })).ok, true, "someone was just holding it: theirs is saved, nobody is told");
+  assert.deepEqual((await POST(me, { uid: A })).news, []);
+
+  // a stranger holds the next one: it stops waiting, and says who it was
+  const h2 = id();
+  await POST(hold, { uid: A, holdId: h2, ms: 1500 }, TOKYO);
+  await POST(hold, { uid: B, holdId: id(), ms: 1500, echoId: h2 });
+  assert.deepEqual(waiting(await diary(A), "hold"), []);
+  assert.deepEqual((await POST(me, { uid: A })).news.map((x: { id: string; city: string }) => [x.id, x.city]), [[h2, "Lagos"]]);
+  assert.deepEqual((await diary(B))[0].city, "Tokyo", "B remembers whose hand it was");
+  assert.equal((await POST(yours, { uid: A })).holds.find((x: { id: string }) => x.id === h2).waits, false);
+  assert.equal(waiting(await diary(B), "hold").length, 1, "B's own first hand is still the one that waits");
+  noUid(await diary(B), A);
+  db.clear(); saved.forEach((v, k) => db.set(k, v));
+});
+
 test("holds from before the pools move over once", async () => {
   const saved = new Map(db); db.clear();
   const [O, o] = [id(), id()];
@@ -214,6 +259,30 @@ test("two strangers, live", async () => {
   await M.go(); later(0.0017); await M.go();
   assert.equal(pushed, hits + 1, "W isn't asked again within 3 hours");
   assert.equal((await send(live, { uid: W, t: "nope" })).status, 400);
+
+  // standing in line: the ones who asked are told first, instead of random people
+  const [L, E] = [id(), side()];
+  subscribe(L, "line");
+  await POST(live, { uid: L, kind: "hand", line: true });
+  assert.ok(inLine((await POST(me, { uid: L, all: true })).diary, false, Date.now()) > 0);
+  assert.equal(inLine((await POST(me, { uid: L, all: true })).diary, true, Date.now()), 0, "not in line for a heartbeat");
+  db.delete("lobby:hand"); db.delete(`invited:${W}`);
+  const before = pushed;
+  await E.go(); later(0.0017); await E.go();
+  assert.equal(pushed, before + 1, "only the one in line is told");
+  const l = side(L);
+  const joined = await l.go();
+  assert.equal(joined.state, "paired");
+  await E.go({ ms: 9000 }); await l.go({ ms: 9000 }); later(0.002); await E.go({ ms: 9000 });
+  assert.equal((await l.go({ ms: 9000 })).state, "done");
+  const lines = (await POST(me, { uid: L, all: true })).diary;
+  assert.equal(inLine(lines, false, Date.now()), 0, "holding hands with someone ends the wait");
+  const with_ = lines.find((x: { k: string }) => x.k === "live");
+  assert.deepEqual([with_.city, with_.word], ["Tokyo", "hope"]);
+  await POST(live, { uid: L, kind: "heart", line: true });
+  await POST(live, { uid: L, kind: "heart", line: false });
+  assert.equal(inLine((await POST(me, { uid: L, all: true })).diary, true, Date.now()), 0);
+  assert.equal((db.get("line:heart") as Map<string, string>).size, 0);
 });
 
 test("the unbroken hug", async () => {
@@ -231,10 +300,31 @@ test("the unbroken hug", async () => {
   assert.deepEqual(g.tail.map((s: unknown[]) => s.slice(0, 4)), [["Lagos", "NG", 6.45, 3.39], ["Ichikawa", "JP", 35.72, 139.93]]);
   noUid(g, A, B);
 
+  // still with B? Only B's own browser can tell, and only B can give it back
+  assert.equal(g.hug.m, mark(g.hug.last, B));
+  assert.equal((await POST(hug, { uid: A, back: true })).ok, false);
+  assert.equal((await POST(hug, { uid: B, back: true })).ok, true);
+  g = await GET(hug);
+  assert.deepEqual([g.hug.people, g.hug.lands, g.hug.holds, g.hug.city, g.tail.length], [1, 1, 1, "Ichikawa", 1], "as if B had never held it");
+  assert.equal(g.hug.m, mark(g.hug.last, A));
+  assert.deepEqual((await POST(hug, { uid: B, holdId: id(), ms: 5000 })).from, { city: "Ichikawa", country: "JP" }, "and B can take it again");
+  g = await GET(hug);
+
   later(13);
   await POST(hug, { uid: A, holdId: id(), ms: 5000, town: 1 });
   g = await GET(hug);
   assert.deepEqual([g.hug.people, g.hug.lands, g.hug.holds], [2, 2, 3], "after 12 hours you can hold it again; you're still one person");
+
+  // the very first one changes their mind: there is no hug
+  const keep = new Map(db), S = id();
+  for (const k of ["hug", "hug:tail", "hug:1:who", "hug:1:lands", "hug:new:1"]) db.delete(k);
+  await POST(hug, { uid: S, holdId: id(), ms: 5000 });
+  await POST(hug, { uid: S, back: true });
+  g = await GET(hug);
+  assert.deepEqual([g.hug, g.tail], [null, []]);
+  assert.equal((await POST(hug, { uid: S, holdId: id(), ms: 5000 })).people, 1);
+  assert.deepEqual((await GET(hug)).past, [], "a hug nobody held isn't remembered as broken");
+  db.clear(); keep.forEach((v, k) => db.set(k, v));
 
   // nobody for 24 hours: it breaks, and the next person starts a new one
   subscribe(A, "a");
@@ -276,6 +366,10 @@ test("the 3am sky", async () => {
   assert.deepEqual((await POST(me, { uid: N })).news.map((x: { k: string }) => x.k), ["warm", "warm"]);
   s = await GET(sky);
   assert.deepEqual(s.threads.map((t: unknown[]) => t.slice(0, 2)), [[null, n.light], [f.light, n.light]]);
+  assert.deepEqual((await POST(me, { uid: F, all: true })).diary.map((x: { k: string; me: number; city: string }) => [x.k, x.me, x.city]), [["warm", 1, "Kalka"]], "F remembers whose light it was");
+  assert.equal((await send(sky, { uid: F, off: true })).status, 200);
+  assert.equal((await GET(sky)).lights.some((x: { l: unknown[] }) => x.l[0] === f.light), false, "F's light is off");
+  assert.equal((await GET(sky)).awake, 1);
   later(0.1);
   assert.equal((await GET(sky)).awake, 0, "gone quiet: still in the sky, no longer counted as awake");
   assert.notEqual((await POST(me, { uid: N, h: 3.3 + 24 % 24 })).light, null);
@@ -297,6 +391,8 @@ test("places, push addresses, forgetting, and a full database", async () => {
 
   await send(hold, { uid: U, holdId: id(), ms: 2345 });
   await POST(me, { uid: U, h: 3 });
+  await POST(live, { uid: U, kind: "hand", line: true });
+  await POST(hug, { uid: U, holdId: id(), ms: 5000 }); await POST(hug, { uid: id(), holdId: id(), ms: 5000 });
   assert.ok([...db].some(([, v]) => JSON.stringify(v instanceof Map || v instanceof Set ? [...v] : v).includes(U)));
   assert.equal((await send(forget, { uid: U })).status, 200);
   assert.ok(!(await GET(echoes)).pool.some((e: { ms: number }) => e.ms === 2345), "their hold is gone");
@@ -318,7 +414,8 @@ test("it stays cheap: the free database allows 500,000 commands a month", async 
   assert.equal(await cost(() => GET(echoes)), 1);
   assert.ok(await cost(() => GET(sky)) <= 2);
   assert.ok(await cost(() => POST(me, { uid: B })) <= 1);
-  assert.ok(await cost(() => send(hold, { uid: B, holdId: id(), ms: 1500, echoId: e.id })) <= 9);
+  assert.ok(await cost(() => POST(me, { uid: B, all: true })) <= 1);
+  assert.ok(await cost(() => send(hold, { uid: B, holdId: id(), ms: 1500, echoId: e.id })) <= 12);
   db.delete("lobby:hand");
   const [p, q] = [{ uid: A, t: id() }, { uid: B, t: id() }];
   await POST(live, p);

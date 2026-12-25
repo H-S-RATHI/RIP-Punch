@@ -1,16 +1,19 @@
-/* The plush. The whole app is the fur Punch held on to: tens of thousands of curved strands drawn by the graphics chip
-   (WebGL2), bent by a small "field" that this file keeps up to date: where it's pressed (hands, a fingertip), which way
-   it's stroked, and where light shines through it.
+/* The ground: what every hand is pressed into. First of all the fur Punch held on to: tens of thousands of curved strands
+   drawn by the graphics chip (WebGL2). But it can turn into other places (lib/worlds.ts), spreading out from under a hand.
+   All of them are shaped by one small "field" that this file keeps up to date: where it's pressed (hands, a fingertip),
+   which way it's stroked, and where light shines through it.
    It draws only while something moves, slows itself down on weak phones, and stops when the page is hidden. */
 import { draw, type Shape } from "./shapes";
+import { city, HOME, LEAF_FS, LEAF_VS, leaves, look, NOISE, SPREAD, type Ground, type World } from "./worlds";
 
 export type Mark = { shape: Shape; x: number; y: number; size: number; turn?: number; flip?: boolean; depth: number; glow?: number; still?: boolean };
 export type Light = { x: number; y: number; r: number; a: number };
 type Live = Mark & { now: number; lit: number; gone?: boolean };
 
-const CELL = 5; // px per field cell
-const TIERS = [{ gap: 3.7, dpr: 2 }, { gap: 4.1, dpr: 1.5 }, { gap: 4.8, dpr: 1.25 }, { gap: 6, dpr: 1 }]; // best to cheapest
+const CELL = 4; // px per field cell
+const TIERS = [{ gap: 3.7, dpr: 2 }, { gap: 4.1, dpr: 1.5 }, { gap: 4.8, dpr: 1.25 }, { gap: 6, dpr: 0.9 }]; // best to cheapest
 const DAY = ["#481303", "#a03c13", "#e07f45"], NIGHT = ["#04061a", "#121a45", "#33428a"];
+const WAVE = 1150; // ms until a new place has spread over the whole screen
 
 const VS = `#version 300 es
 precision highp float;
@@ -49,12 +52,16 @@ void main() {
   vC = col; vS = aV.x; vT = t;
 }`;
 const FS = `#version 300 es
-precision mediump float;
+precision highp float;
+uniform sampler2D uNoise; uniform vec2 uRes; uniform float uPx; ${SPREAD}
 in vec3 vC; in float vS, vT; out vec4 o;
 void main() {
   float a = smoothstep(1., .35, abs(vS)) * smoothstep(0., .1, vT);
+  a *= smoothstep(0., .5, front(vec2(gl_FragCoord.x, uRes.y * uPx - gl_FragCoord.y) / uPx, uNoise));
   o = vec4(vC * (1. - .38 * vS * vS + .1 * vS) * a, a);
 }`;
+const FILL = `#version 300 es
+void main() { gl_Position = vec4(vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2. - 1., 0, 1); }`;
 
 const hash = (x: number, y: number) => {
   const f = (v: number) => v - Math.floor(v);
@@ -73,24 +80,30 @@ const form = (x: number, y: number) => noise(x * 0.0065, y * 0.0065) + noise(x *
 const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
 const ease = (dt: number, tau: number) => 1 - Math.exp(-dt / tau);
 
+/* the programs: one for every place, plus the things that are drawn on top of two of them */
+type Name = World | "strands" | "leaves" | "noise";
+const CODE = (n: Name) => (n === "strands" ? [VS, FS] : n === "leaves" ? [LEAF_VS, LEAF_FS] : [FILL, n === "noise" ? NOISE : look(n)]);
+type Prog = { p: WebGLProgram; u?: Record<string, WebGLUniformLocation> };
+
 export class Fur {
   readonly ok: boolean;
   private gl: WebGL2RenderingContext | null;
-  private w = 0; private h = 0; private n = 0; private size = 1;
+  private w = 0; private h = 0; private size = 1; private px = 1;
   private fw = 0; private fh = 0;
   private bytes = new Uint8Array(0);
   private P = new Float32Array(0); private Q = new Float32Array(0); private G = new Float32Array(0);
-  private SX = new Float32Array(0); private SY = new Float32Array(0);
+  private SX = new Float32Array(0); private SY = new Float32Array(0); private T = new Float32Array(0); // stroked: which way, and the trail it leaves
   private press!: CanvasRenderingContext2D; private shine!: CanvasRenderingContext2D; private blob!: HTMLCanvasElement;
-  private u: Record<string, WebGLUniformLocation | null> = {};
-  private strands: WebGLBuffer | null = null;
+  private progs = new Map<string, Prog>();
+  private strands: { vao: WebGLVertexArrayObject; buf: WebGLBuffer; n: number } | null = null;
+  private ground = HOME; private coming: { to: Ground; x: number; y: number; t: number } | null = null;
   private marks = new Map<string, Live>();
   private lights: Light[] = [];
   private finger = { x: 0, y: 0, on: 0, now: 0, squeeze: 0, sq: 0 };
   private night = 0; private nightNow = -1;
-  private red = 0;
+  private red = false;
   private raf = 0; private last = 0; private clock = 0; private slow = 0; private frames = 0;
-  private stroked = 0;
+  private stroked = 0; private turn = 0;
   private tier: number;
   calm = false; // reduced motion: no movement, just the result
 
@@ -99,53 +112,103 @@ export class Fur {
     this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power", preserveDrawingBuffer: opt.still });
     this.ok = !!this.gl && this.setup();
     // phones take the graphics chip away from pages in the background now and then: pick up where we were
-    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.sleep(); this.n = 0; });
+    canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.sleep(); this.fw = 0; });
     canvas.addEventListener("webglcontextrestored", () => { const { w, h } = this; this.w = 0; if (this.setup()) this.resize(w, h); });
   }
 
   private setup(): boolean {
-    const gl = this.gl!, prog = gl.createProgram()!;
-    for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, FS]] as const) {
-      const s = gl.createShader(type)!; gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(prog, s);
-    }
-    gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return false;
-    gl.useProgram(prog);
-    for (const k of ["uRes", "uGrid", "uTime", "uSize", "uC0", "uC1", "uC2", "uGlow"]) this.u[k] = gl.getUniformLocation(prog, k);
-    const seg = 6, ribbon: number[] = [];
-    for (let i = 0; i <= seg; i++) ribbon.push(-1, i / seg, 1, i / seg);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ribbon), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    this.strands = gl.createBuffer();
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const gl = this.gl!;
+    this.progs.clear(); this.strands = null;
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    const texture = (unit: number, wrap: number, min: number) => {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, wrap]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+      return t;
+    };
+    // the clouds, dust and cells the places are made from, drawn once by the graphics chip itself
+    const noise = texture(1, gl.REPEAT, gl.LINEAR_MIPMAP_LINEAR), into = gl.createFramebuffer();
+    gl.texStorage2D(gl.TEXTURE_2D, 9, gl.RGBA8, 256, 256);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, noise, 0);
+    gl.viewport(0, 0, 256, 256);
+    if (this.use("noise")) gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(into); gl.generateMipmap(gl.TEXTURE_2D);
+    texture(0, gl.CLAMP_TO_EDGE, gl.LINEAR);
+
     const small = () => document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
     this.press = small(); this.shine = small();
     this.blob = document.createElement("canvas"); this.blob.width = this.blob.height = 64;
     const b = this.blob.getContext("2d")!, g = b.createRadialGradient(32, 32, 0, 32, 32, 32);
     for (let i = 0; i <= 8; i++) g.addColorStop(i / 8, `rgba(255,255,255,${(1 - i / 8) ** 2.4})`);
     b.fillStyle = g; b.fillRect(0, 0, 64, 64);
+    return !!this.use("fur") && !!this.use("strands");
+  }
+
+  /* A place's program. Building one takes a moment, so ask for it early: the chip works on it in the background. */
+  private build(name: Name): Prog {
+    const had = this.progs.get(name);
+    if (had) return had;
+    const gl = this.gl!, p = gl.createProgram()!;
+    CODE(name).forEach((src, i) => { const s = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER)!; gl.shaderSource(s, src); gl.compileShader(s); gl.attachShader(p, s); });
+    gl.linkProgram(p);
+    const made: Prog = { p }; this.progs.set(name, made);
+    return made;
+  }
+  /* switch to a program and tell it everything it asks for; false = this phone can't run it */
+  private use(name: Name, seed = 0, wave = [0, 0, 0, 0]): boolean {
+    const gl = this.gl!, x = this.build(name);
+    if (!x.u) {
+      if (!gl.getProgramParameter(x.p, gl.LINK_STATUS)) { if (!gl.isContextLost()) console.warn(name, gl.getProgramInfoLog(x.p), gl.getAttachedShaders(x.p)?.map((s) => gl.getShaderInfoLog(s))); return false; }
+      x.u = {}; gl.useProgram(x.p);
+      for (let i = 0; i < gl.getProgramParameter(x.p, gl.ACTIVE_UNIFORMS); i++) { const k = gl.getActiveUniform(x.p, i)!.name; x.u[k] = gl.getUniformLocation(x.p, k)!; }
+      if (x.u.uNoise) gl.uniform1i(x.u.uNoise, 1);
+    }
+    gl.useProgram(x.p);
+    const k = Math.max(0, this.nightNow), [c0, c1, c2] = DAY.map((d, i) => { const a = rgb(d), b = rgb(NIGHT[i]); return a.map((v, j) => v + (b[j] - v) * k); }), f = this.finger;
+    const all: Record<string, number[]> = {
+      uRes: [this.w, this.h], uGrid: [this.fw * CELL, this.fh * CELL], uPx: [this.px], uSize: [this.size], uTime: [this.clock], uSeed: [seed], uNight: [k],
+      uC0: c0, uC1: c1, uC2: c2, uGlow: this.red ? [1, 0.2, 0.16] : [1, 0.66, 0.34], uReveal: wave, uFinger: [f.x, f.y, f.now, f.sq],
+    };
+    if (x.u["uCity[0]"]) gl.uniform4fv(x.u["uCity[0]"], city(seed, this.clock, this.w, this.h, this.size));
+    for (const n in all) if (x.u[n]) gl[`uniform${all[n].length as 1 | 2 | 3 | 4}fv`](x.u[n], all[n]);
     return true;
   }
 
   /* css pixels. Strands are at their natural size on an ordinary phone, finer on small ones (so hands stay easy to read),
      and larger in big windows (so there are never too many). */
   resize(w: number, h: number) {
-    if (!this.ok || !w || !h || (w === this.w && h === this.h && this.n)) return;
-    const gl = this.gl!, { gap: base, dpr } = TIERS[this.tier];
+    if (!this.ok || !w || !h || (w === this.w && h === this.h && this.fw)) return;
     this.w = w; this.h = h;
-    const s = (this.size = Math.max(0.82, Math.min(1, Math.sqrt((w * h) / 345000)), Math.min(1.9, Math.sqrt((w * h) / 460000))));
-    const ratio = this.opt.ratio ?? Math.min(devicePixelRatio || 1, dpr);
-    this.canvas.width = Math.round(w * ratio); this.canvas.height = Math.round(h * ratio);
-    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
+    this.size = Math.max(0.82, Math.min(1, Math.sqrt((w * h) / 345000)), Math.min(1.9, Math.sqrt((w * h) / 460000)));
+    const ratio = this.opt.ratio ?? Math.min(devicePixelRatio || 1, TIERS[this.tier].dpr);
+    this.canvas.width = Math.round(w * ratio); this.canvas.height = Math.round(h * ratio); this.px = this.canvas.height / h;
+    this.gl!.viewport(0, 0, this.canvas.width, this.canvas.height);
     this.fw = Math.ceil(w / CELL); this.fh = Math.ceil(h / CELL);
     const cells = this.fw * this.fh;
     this.bytes = new Uint8Array(cells * 4);
-    for (const k of ["P", "Q", "G", "SX", "SY"] as const) this[k] = new Float32Array(cells);
+    for (const k of ["P", "Q", "G", "SX", "SY", "T"] as const) this[k] = new Float32Array(cells);
     for (const c of [this.press, this.shine]) { c.canvas.width = this.fw; c.canvas.height = this.fh; }
+    if (this.strands) this.strands.n = 0;
+    this.nightNow = -1; this.frames = 0;
+    this.stroked = performance.now() - 1200; // a short run at full speed, so a slow phone is noticed right away
+    this.wake();
+  }
 
+  /* plant the strands: only when there's fur to be seen */
+  private grow() {
+    if (this.strands?.n) return this.strands;
+    const gl = this.gl!, { w, h, size: s } = this, { gap: base } = TIERS[this.tier];
+    if (!this.strands) {
+      const seg = 6, ribbon: number[] = [], vao = gl.createVertexArray()!, buf = gl.createBuffer()!;
+      for (let i = 0; i <= seg; i++) ribbon.push(-1, i / seg, 1, i / seg);
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(ribbon), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      for (const [loc, len, off] of [[1, 4, 0], [2, 4, 16], [3, 2, 32]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, len, gl.FLOAT, false, 40, off); gl.vertexAttribDivisor(loc, 1); }
+      gl.bindVertexArray(null);
+      this.strands = { vao, buf, n: 0 };
+    }
     // slow-changing things (which way the pile lies, how the body catches light) are worked out on a coarse grid
     const G = 12, gw = Math.ceil((w + 180) / G) + 2, gh = Math.ceil((h + 180) / G) + 2, coarse = new Float32Array(gw * gh * 3), E = 22;
     for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
@@ -171,16 +234,23 @@ export class Fur {
         I[k++] = (cx + 0.5 + (hash(cx, cy) - 0.5) * 0.9) * T - x; I[k++] = (cy + 0.5 + (hash(cx + 9, cy + 9) - 0.5) * 0.9) * T - y;
       }
     }
-    this.n = cols * rows;
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.strands); gl.bufferData(gl.ARRAY_BUFFER, I, gl.STATIC_DRAW);
-    for (const [loc, len, off] of [[1, 4, 0], [2, 4, 16], [3, 2, 32]]) { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, len, gl.FLOAT, false, 40, off); gl.vertexAttribDivisor(loc, 1); }
-    gl.uniform2f(this.u.uRes, w, h); gl.uniform2f(this.u.uGrid, this.fw * CELL, this.fh * CELL); gl.uniform1f(this.u.uSize, s);
-    this.nightNow = -1; this.frames = 0;
-    this.stroked = performance.now() - 1200; // a short run at full speed, so a slow phone is noticed right away
-    this.wake();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.strands.buf); gl.bufferData(gl.ARRAY_BUFFER, I, gl.STATIC_DRAW);
+    this.strands.n = cols * rows;
+    return this.strands;
   }
 
-  /* --- what the pages tell the fur --- */
+  /* --- what the pages tell the ground --- */
+  /* turn into another place: at once, or spreading out from (x, y) */
+  go(to: Ground, x?: number, y = 0) {
+    const was = this.coming?.to ?? this.ground;
+    if (!this.ok || (to.world === was.world && to.seed === was.seed)) return;
+    this.prepare(to.world);
+    this.ground = was; this.coming = x === undefined || this.calm || !this.fw ? null : { to, x, y, t: 0 };
+    if (!this.coming) this.ground = to;
+    this.wake();
+  }
+  /* it will turn into this one soon: get it ready */
+  prepare(w: World) { if (this.ok) { this.build(w); if (w === "petals") this.build("leaves"); if (w === "fur" && this.fw) this.grow(); } }
   mark(key: string, m: Mark | null) {
     const had = this.marks.get(key);
     if (m) this.marks.set(key, had ? Object.assign(had, { glow: 0, turn: 0, flip: false, still: false, gone: false }, m) : { ...m, now: 0, lit: 0 });
@@ -189,8 +259,8 @@ export class Fur {
   }
   setLights(l: Light[]) { this.lights = l; this.wake(); }
   setNight(on: boolean) { this.night = on ? 1 : 0; this.wake(); }
-  /* light through the fur is warm; for a heart it's red */
-  setRed(on: boolean) { this.red = on ? 1 : 0; this.nightNow = -1; this.wake(); }
+  /* light through the ground is warm; for a heart it's red */
+  setRed(on: boolean) { this.red = on; this.wake(); }
   touch(x: number, y: number) { Object.assign(this.finger, { x, y, on: 1 }); this.wake(); }
   lift() { this.finger.on = 0; this.finger.squeeze = 0; this.wake(); }
   /* the fur closes around the finger and holds it back */
@@ -204,36 +274,38 @@ export class Fur {
       if (q <= 0) continue;
       const o = j * this.fw + i, m = q * k;
       this.SX[o] += ((dx / d) * 0.8 - this.SX[o]) * m; this.SY[o] += ((dy / d) * 0.8 - this.SY[o]) * m;
+      this.T[o] = Math.max(this.T[o], Math.min(0.62, (q - 0.42) * 3)); // a fingertip's width
     }
     this.stroked = performance.now();
     this.wake();
   }
 
-  wake() { if (this.ok && this.n && !this.raf && !this.opt.still) { this.last = 0; this.raf = requestAnimationFrame(this.frame); } }
+  wake() { if (this.ok && this.fw && !this.raf && !this.opt.still) { this.last = 0; this.raf = requestAnimationFrame(this.frame); } }
   sleep() { cancelAnimationFrame(this.raf); this.raf = 0; }
   destroy() { this.sleep(); this.gl?.getExtension("WEBGL_lose_context")?.loseContext(); }
 
   private frame = (t: number) => {
     this.raf = 0;
-    const twinkling = this.lights.length > 0, dt = this.last ? t - this.last : 16;
-    // only as smooth as it needs to be: 60 while touched or moving, 24 for twinkling and breathing
-    const busy = this.finger.on || this.finger.now > 0.01 || t - this.stroked < 3000 || this.moving;
-    if (this.last && dt < (busy ? 14 : 38)) { this.raf = requestAnimationFrame(this.frame); return; }
+    const dt = this.last ? t - this.last : 16;
+    // only as smooth as it needs to be: 60 while touched or moving, 30 for falling snow, 24 for twinkling and breathing
+    const busy = this.finger.on || this.finger.now > 0.01 || t - this.stroked < 3000 || this.moving || this.coming;
+    if (this.last && dt < (busy ? 14 : this.ground.world === "fur" ? 38 : 30)) { this.raf = requestAnimationFrame(this.frame); return; }
     this.last = t;
-    const more = this.step(Math.min(dt, 60), t);
+    // a hand that only breathes needs just a few updates a second; what falls, flows or flickers comes from the clock
+    const more = busy || !(this.turn++ % 3) ? this.step(Math.min(dt, 60), t) : (this.calm || (this.clock += dt / 1000), true);
     this.paint();
     this.pace(dt, !!busy);
-    if (more || twinkling) this.raf = requestAnimationFrame(this.frame);
+    if (more || this.lights.length) this.raf = requestAnimationFrame(this.frame);
   };
 
   /* too slow for this phone? Fewer strands and pixels, and remember it for next time. */
   private pace(dt: number, busy: boolean) {
-    if (!busy || dt > 200) return;
+    if (!busy || dt > 200 || this.coming) return;
     this.frames++;
-    this.slow = this.slow * 0.9 + dt * 0.1;
+    this.slow = this.slow * 0.9 + Math.min(dt, 50) * 0.1;
     if (this.frames < 25) { this.slow = Math.min(this.slow, 20); return; }
     if (this.slow > 27 && this.tier < TIERS.length - 1) {
-      this.tier++; this.slow = 16; this.n = 0;
+      this.tier++; this.slow = 16;
       this.opt.onTier?.(this.tier);
       const { w, h } = this; this.w = 0; this.resize(w, h);
     }
@@ -241,9 +313,10 @@ export class Fur {
 
   private moving = false;
   private step(dt: number, t: number): boolean {
-    const { press: c, shine: g, fw, fh, P, Q, SX, SY, finger: f } = this, calm = this.calm || this.opt.still;
+    const { press: c, shine: g, fw, fh, P, Q, SX, SY, T, finger: f } = this, calm = this.calm || this.opt.still, furry = (this.coming?.to ?? this.ground).world === "fur";
     if (!calm) this.clock += dt / 1000;
     let moving = false, breathing = false;
+    if (this.coming && (this.coming.t += dt / WAVE) >= 1) { this.ground = this.coming.to; this.coming = null; }
     for (const x of [c, g]) { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, fw, fh); x.scale(1 / CELL, 1 / CELL); x.fillStyle = x.strokeStyle = "#fff"; }
     for (const [key, m] of this.marks) {
       // a waiting hand breathes a little, so you can see it's alive and meant to be touched
@@ -268,48 +341,50 @@ export class Fur {
     g.globalCompositeOperation = "source-over"; c.globalAlpha = g.globalAlpha = 1;
 
     const a = c.getImageData(0, 0, fw, fh).data, b = g.getImageData(0, 0, fw, fh).data, out = this.bytes, N = fw * fh;
-    const up = calm ? 1 : ease(dt, 45), down = calm ? 1 : ease(dt, 330), fade = calm ? 0 : Math.exp(-dt / 1900);
+    const up = calm ? 1 : ease(dt, 45), down = calm ? 1 : ease(dt, 330), fade = calm ? 0 : Math.exp(-dt / 1900), melt = Math.exp(-dt / 6000);
     let change = 0;
     for (let i = 0; i < N; i++) {
       const d = a[i * 4 + 3] / 255 - P[i];
       const e = d * (d > 0 ? up : down);
       if (e > change) change = e; else if (-e > change) change = -e;
-      P[i] += e; SX[i] *= fade; SY[i] *= fade;
+      P[i] += e; SX[i] *= fade; SY[i] *= fade; T[i] *= melt;
+      Q[i] = furry || P[i] > T[i] ? P[i] : T[i]; // in fur a stroke only turns the pile; anywhere else it leaves a trail
     }
     if (change > 0.004) moving = true;
     // soften the edge a little, both ways, twice
     const soft = (src: Float32Array, dst: Float32Array, o: number) => { for (let i = 0; i < N; i++) dst[i] = (src[i] * 2 + (src[i - o] ?? src[i]) + (src[i + o] ?? src[i])) / 4; };
-    soft(P, Q, 1); soft(Q, this.G, fw); soft(this.G, Q, 1); soft(Q, this.G, fw);
-    const D = this.G, s = 74 * this.size, clamp = (v: number) => (v < -1 ? -1 : v > 1 ? 1 : v);
+    soft(Q, this.G, 1); soft(this.G, Q, fw); soft(Q, this.G, 1); soft(this.G, Q, fw);
+    const D = Q, s = 74 * this.size, clamp = (v: number) => (v < -1 ? -1 : v > 1 ? 1 : v), pile = furry ? 1 : 0;
     for (let y = 0, i = 0; y < fh; y++) for (let x = 0; x < fw; x++, i++) {
-      let cx = (D[x ? i - 1 : i] - D[x < fw - 1 ? i + 1 : i]) * 1.5 + SX[i], cy = (D[y ? i - fw : i] - D[y < fh - 1 ? i + fw : i]) * 1.5 + SY[i];
-      if (f.sq > 0.01) {
+      let cx = (D[x ? i - 1 : i] - D[x < fw - 1 ? i + 1 : i]) * 1.85 + SX[i] * pile, cy = (D[y ? i - fw : i] - D[y < fh - 1 ? i + fw : i]) * 1.85 + SY[i] * pile;
+      if (furry && f.sq > 0.01) {
         const dx = f.x - (x + 0.5) * CELL, dy = f.y - (y + 0.5) * CELL, d = Math.hypot(dx, dy) || 1;
         if (d < s) { const k = f.sq * Math.min(1, (1 - d / s) * 2.2); cx = cx * (1 - k) + (dx / d) * k; cy = cy * (1 - k) + (dy / d) * k; }
       }
-      out[i * 4] = 128 + clamp(cx) * 127; out[i * 4 + 1] = 128 + clamp(cy) * 127; out[i * 4 + 2] = D[i] * 255 * (1 - f.sq * 0.35); out[i * 4 + 3] = b[i * 4 + 3];
+      out[i * 4] = 128 + clamp(cx) * 127; out[i * 4 + 1] = 128 + clamp(cy) * 127; out[i * 4 + 2] = D[i] * 255 * (1 - f.sq * 0.35 * pile); out[i * 4 + 3] = b[i * 4 + 3];
     }
-    if (this.nightNow !== this.night) { this.nightNow = this.nightNow < 0 || calm ? this.night : this.nightNow + (this.night - this.nightNow) * ease(dt, 260); if (Math.abs(this.night - this.nightNow) < 0.01) this.nightNow = this.night; else moving = true; this.colours(); }
+    if (this.nightNow !== this.night) { this.nightNow = this.nightNow < 0 || calm ? this.night : this.nightNow + (this.night - this.nightNow) * ease(dt, 260); if (Math.abs(this.night - this.nightNow) < 0.01) this.nightNow = this.night; else moving = true; }
     this.moving = moving;
-    return moving || (breathing && !calm) || performance.now() - this.stroked < 6000;
-  }
-
-  private colours() {
-    const gl = this.gl!, k = this.nightNow, mix = (a: string, b: string) => { const x = rgb(a), y = rgb(b); return x.map((v, i) => v + (y[i] - v) * k); };
-    const [a, b, c] = DAY.map((d, i) => mix(d, NIGHT[i]));
-    gl.uniform3fv(this.u.uC0, a); gl.uniform3fv(this.u.uC1, b); gl.uniform3fv(this.u.uC2, c);
-    gl.uniform3fv(this.u.uGlow, this.red ? [1, 0.2, 0.16] : [1, 0.66, 0.34]);
-    gl.clearColor(a[0] * 0.9, a[1] * 0.9, a[2] * 0.9, 1);
+    return moving || !!this.coming || (!calm && (breathing || !furry)) || performance.now() - this.stroked < 6000;
   }
 
   private paint() {
-    const gl = this.gl!;
+    const gl = this.gl!, c = this.coming;
+    gl.activeTexture(gl.TEXTURE0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.fw, this.fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.bytes);
-    gl.uniform1f(this.u.uTime, this.clock);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, this.n);
+    this.show(this.ground);
+    if (!c) return;
+    const wide = 110 * this.size, far = Math.hypot(Math.max(c.x, this.w - c.x), Math.max(c.y, this.h - c.y)) + wide * 1.5;
+    this.show(c.to, [c.x, c.y, (1 - (1 - c.t) ** 1.8) * far, wide]);
+  }
+  private show(g: Ground, wave?: number[]) {
+    const gl = this.gl!;
+    if (!this.use(g.world, g.seed, wave)) { if (g.world !== "fur") this.show({ ...HOME }, wave); return; } // this phone can't draw that place: fur, then
+    gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (g.world === "petals" && this.use("leaves", g.seed, wave)) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, leaves(this.w, this.h, this.size));
+    if (g.world === "fur" && this.use("strands", g.seed, wave)) { const s = this.grow(); gl.bindVertexArray(s.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, s.n); }
   }
 
   /* one finished picture (share cards) */
-  still() { this.step(16, 0); this.paint(); }
+  still(clock = 0) { this.clock = clock; this.step(16, 0); this.paint(); }
 }

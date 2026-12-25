@@ -1,10 +1,11 @@
 "use client";
 /* The 3AM Sky: the plush with the lights off. Every light is a real person with Hold On open at night. The sky goes from
    evening on the left to dawn on the right: people whose night is almost over are further to the right.
-   Press and hold a light to send its person a little warmth; if you're a light too, a thread is sewn between you. */
+   Press and hold a light to send its person a little warmth; if you're a light too, a thread is sewn between you.
+   Every night is somewhere else, the same place for everybody. You can turn your own light off. */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useApp } from "../../components/app";
-import { theFur, useFur } from "../../components/fur";
+import { placeOf, theFur, tint, useFur, usePlace } from "../../components/fur";
 import { Share } from "../../components/holds";
 import { Btn, Header, holdable, Label, Ring, Someone, useHold } from "../../components/ui";
 import { call, get, hourNow, many, n, secs, set } from "../../lib/client";
@@ -51,9 +52,7 @@ export default function Sky() {
   const [night, setNight] = useState<boolean | null>(null);
 
   useEffect(() => {
-    document.documentElement.dataset.night = "";
-    const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'), was = bar?.content;
-    if (bar) bar.content = "#0b1030";
+    document.documentElement.dataset.night = ""; tint();
     setNight(isNight(hourNow()));
     setSent(get<{ to: string; at: number }[]>("warmed", []).filter((w) => Date.now() - w.at < 12 * 3600e3));
     const load = async () => { const d = await (await call("/api/sky"))?.json().catch(() => null); if (d?.lights) setData(d); };
@@ -61,18 +60,20 @@ export default function Sky() {
     const again = setTimeout(load, 1500), t = setInterval(() => { if (document.visibilityState === "visible") { load(); setNight(isNight(hourNow())); } }, 20000);
     const put = () => { const r = el.current!.getBoundingClientRect(); setSize([r.width, r.height, r.left + scrollX, r.top + scrollY]); };
     const ro = new ResizeObserver(put); ro.observe(el.current!); ro.observe(document.body);
-    return () => { delete document.documentElement.dataset.night; if (bar && was) bar.content = was; clearInterval(t); clearTimeout(again); ro.disconnect(); };
+    return () => { delete document.documentElement.dataset.night; tint(); clearInterval(t); clearTimeout(again); ro.disconnect(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const today = `night ${Math.floor((Date.now() - 6 * 3600e3) / 86400e3)}`;
+  usePlace(today);
   const [w, h, left, top] = size;
   const stars = useMemo(() => {
     if (!data || !w) return [];
     // your light is on the moment you arrive, even before the shared sky has caught up
-    const late = app.light && app.you && !data.lights.some((x) => x.l[0] === app.light);
+    const late = app.light && !app.dark && app.you && !data.lights.some((x) => x.l[0] === app.light);
     const d = late ? { ...data, lights: [{ l: [app.light!, app.you!.city, app.you!.country, 0, -new Date().getTimezoneOffset() / 4, -new Date().getTimezoneOffset()] as Light, seen: data.now }, ...data.lights] } : data;
-    return hang(d, w, h, app.light);
-  }, [data, w, h, app.light, app.you]);
+    return hang(app.dark ? { ...d, lights: d.lights.filter((x) => x.l[0] !== app.light) } : d, w, h, app.light);
+  }, [data, w, h, app.light, app.dark, app.you]);
   const me = stars.find((s) => s.me), them = stars.find((s) => s.id === sel);
 
   const hold = useHold({
@@ -110,7 +111,7 @@ export default function Sky() {
         ) : them && just === sel ? (
           <><p className="say">They'll feel that.</p><p className="more">Your warmth is on its way to <Someone at={them} />.</p></>
         ) : them?.me ? (
-          <><p className="say">This light is you.</p><p className="more">{them.warm ? `${many(them.warm, "stranger")} held it tonight.` : "Strangers can see it, and hold it."}</p></>
+          <><p className="say">This light is you.</p><p className="more">{them.warm ? `${many(them.warm, "stranger")} held it tonight.` : "Your light waits here for anyone who's awake. They can hold it to send you warmth."}</p></>
         ) : them ? (
           <><p className="say"><Someone big at={them} /></p><p className="more">It's {clockAt(them.off, now)} there. {them.awake ? "They're awake now." : "They were here earlier tonight."} {warmed(sel) ? "You've sent them warmth." : "Press and hold their light."}</p></>
         ) : !data ? (
@@ -118,7 +119,7 @@ export default function Sky() {
         ) : awake ? (
           <><p className="say">{n(awake)} {awake === 1 ? "person is" : "people are"} awake {night ? "with you" : "in the dark"} right now.</p><p className="more">{night ? "Each light is one of them." : "It's daytime where you are; come back tonight to be a light."} Press and hold one to send it warmth.</p></>
         ) : (
-          <><p className="say">{night ? "You're the first one awake tonight." : "The sky is quiet right now."}</p><p className="more">{stars.length > (me ? 1 : 0) ? "The faint lights were here in the last day. Press and hold one: they'll see it when they're back." : night ? "Your light is on. Anyone else who opens Hold On at night will see it." : "Come back after 10 at night, and you'll be a light in it."}</p></>
+          <><p className="say">{night && me ? "You're the first one awake tonight." : "The sky is quiet right now."}</p><p className="more">{stars.length > (me ? 1 : 0) ? "The faint lights were here in the last day. Press and hold one: they'll see it when they're back." : night && me ? "Your light is on. There's nothing more to do: anyone else who's awake will see it, and we'll tell you if they send warmth." : night ? "Your light is off. Turn it on, and anyone else who's awake will see it." : "Come back after 10 at night, and you'll be a light in it."}</p></>
         )}
       </Label>
       <div className="sky" ref={el}>
@@ -135,8 +136,9 @@ export default function Sky() {
         ))}
       </div>
       <div className="tray">
-        {them && !hold.on ? <div className="row"><Btn quiet onClick={() => { setSel(""); setJust(""); }}>Back to the sky</Btn></div>
-          : night && awake > 0 && w > 0 && !hold.on ? <div className="row"><Share card={{ kind: "sky", line: `${many(awake, "person is", "people are")} awake with me right now.`, small: clockAt(-new Date().getTimezoneOffset(), Date.now()), lights: stars.map((s) => ({ x: s.x / w, y: 0.44 + (s.y / h) * 0.46, big: s.me })) }} text={`It's ${clockAt(-new Date().getTimezoneOffset(), Date.now())} and ${many(awake, "stranger is", "strangers are")} awake with me right now. #HangInTherePunch`} /></div> : null}
+        {them && !hold.on ? <div className="row">{them.me && <Btn onClick={() => { setSel(""); app.dim(true); }}>Turn my light off</Btn>}<Btn quiet onClick={() => { setSel(""); setJust(""); }}>Back to the sky</Btn></div>
+          : night && app.dark && !hold.on ? <div className="row"><Btn onClick={() => app.dim(false)}>Turn my light on</Btn></div>
+          : night && awake > 0 && w > 0 && !hold.on ? <div className="row"><Share card={{ kind: "sky", ground: placeOf(today), line: `${many(awake, "person is", "people are")} awake with me right now.`, small: clockAt(-new Date().getTimezoneOffset(), Date.now()), lights: stars.map((s) => ({ x: s.x / w, y: 0.44 + (s.y / h) * 0.46, big: s.me })) }} text={`It's ${clockAt(-new Date().getTimezoneOffset(), Date.now())} and ${many(awake, "stranger is", "strangers are")} awake with me right now. #HangInTherePunch`} /></div> : null}
         <p className="note helpline">Having a hard night? <a href="https://findahelpline.com" target="_blank" rel="noreferrer">Talk to someone, free</a></p>
       </div>
     </main>

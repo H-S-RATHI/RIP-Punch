@@ -1,9 +1,14 @@
-/* Hold On is one plush. Everything on it is something a plush can carry: a satin care label, woven name tapes, felt
-   patches, thread, and a ribbon. Text only ever sits on those, never straight on the fur. */
+/* Hold On begins as a plush. Everything on it is something a plush can carry: a satin care label, woven name tapes, felt
+   patches, thread, and a ribbon. Text only ever sits on those, never straight on the fur.
+   Then the ground turns into other places (lib/worlds.ts, [data-world] below), and in each of them the same parts are made
+   of something you'd find there. The colours are named after what they are on the plush:
+   satin = the label, ink + soft = words on it, felt + thread = the ribbon and words on it, tape + name = a town's name,
+   key + low = the two kinds of button, done + todo = the ring, mark = the name Hold On on the bare ground. */
 :root {
   --ink: #2a1208; --soft: #6b4430; --satin: #faf5ec; --sheen: rgb(255 255 255 / .8); --edge: #e6d9c4; --sew: #c4571f;
   --tape: #fffdf8; --name: #a51d2b; --felt: #33160a; --thread: #fff0d8; --chalk: #ffedd2; --shade: 40 10 0;
-  --fur: #8f3611;
+  --fur: #8f3611; --key: var(--felt); --key-ink: var(--thread); --low: var(--edge); --low-ink: var(--ink); --done: var(--thread); --todo: var(--chalk); --mark: var(--thread);
+  --card: 2px 2px 5px 5px; --patch: 13px;
   --display: var(--woven), "Arial Narrow", sans-serif; --body: var(--text), system-ui, sans-serif;
   --out: cubic-bezier(.2, .8, .2, 1);
   --tabs: calc(66px + env(safe-area-inset-bottom, 0px));
@@ -11,10 +16,44 @@
   --seam: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='6'%3E%3Cpath d='M3 4H10.500' stroke='%23000' stroke-opacity='.28' stroke-width='2.200' stroke-linecap='round'/%3E%3Cpath d='M3 2.800H10.500' stroke='%23c4571f' stroke-width='2.200' stroke-linecap='round'/%3E%3C/svg%3E");
   --round: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='51' height='51' fill='none' stroke-linecap='round'%3E%3Cg id='a' stroke='%23000' stroke-opacity='.35' stroke-width='3.400' transform='translate(0 1.800)'%3E%3Cpath d='M19 5H32M19 46H32M5 19V32M46 19V32M5 13Q5 5 13 5M38 5Q46 5 46 13M46 38Q46 46 38 46M13 46Q5 46 5 38'/%3E%3C/g%3E%3Cpath d='M19 5H32M19 46H32M5 19V32M46 19V32M5 13Q5 5 13 5M38 5Q46 5 46 13M46 38Q46 46 38 46M13 46Q5 46 5 38' stroke='%23fff0d8' stroke-width='3.400'/%3E%3C/svg%3E");
 }
+/* a trail sign, half snowed in */
+[data-world="snow"] {
+  --ink: #f6f7ef; --soft: #c3d6cc; --satin: #17392f; --edge: #668f80; --sew: #f2bd52; --tape: #f6f1e2; --name: #7d2415; --felt: #17392f; --thread: #f6f7ef; --shade: 34 48 104;
+  --fur: #b9c4ea; --key: #f2bd52; --key-ink: #1d2a18; --low: #f6f1e2; --low-ink: #17392f; --done: #17392f; --todo: #6c7fc4; --mark: #17392f; --card: 7px; --patch: 9px;
+}
+/* a train ticket, stuck to the wet glass */
+[data-world="window"] {
+  --ink: #1c2436; --soft: #505a72; --satin: #f7edd3; --edge: #d5c08c; --sew: #b93c24; --tape: #1c2436; --name: #ffd985; --felt: #0f1626; --thread: #eaf0ff; --shade: 3 7 20;
+  --fur: #26344f; --key: #ffca66; --key-ink: #251a06; --low: #e9ddb9; --low-ink: #1c2436; --done: #ffe3a6; --todo: #cfdcf7; --mark: #f3f6ff; --card: 4px; --patch: 5px;
+}
+/* a letter that came out of a bottle */
+[data-world="sand"] {
+  --ink: #3b2414; --soft: #6b482c; --satin: #f9ebca; --edge: #dcbf8e; --sew: #0d6a72; --tape: #0d5a62; --name: #fff4da; --felt: #0c4a52; --thread: #fff4da; --shade: 82 42 20;
+  --fur: #e2b07b; --key: #0d6a72; --key-ink: #fff7e4; --low: #ecd3a4; --low-ink: #3b2414; --done: #0c4a52; --todo: #8a5836; --mark: #5b3119; --card: 1px; --patch: 22px 19px 24px 18px;
+}
+/* the plate beside a very old painting */
+[data-world="cave"] {
+  --ink: #f5e8d4; --soft: #cbb395; --satin: #1c1510; --edge: #6f553b; --sew: #e2683a; --tape: #a32f16; --name: #fff1de; --felt: #1c1510; --thread: #f8e8d0; --shade: 18 7 2;
+  --fur: #7d5029; --key: #e2683a; --key-ink: #1a0d06; --low: #3b2c20; --low-ink: #f5e8d4; --done: #7c1d0c; --todo: #2a120a; --mark: #f8e8d0; --card: 3px; --patch: 3px;
+}
+/* a lacquered lid with a line of gold */
+[data-world="petals"] {
+  --ink: #fff0dd; --soft: #e8c3b2; --satin: #4b0f1b; --edge: #c99b4c; --sew: #e8bd6a; --tape: #f6e6c2; --name: #641021; --felt: #2a0910; --thread: #ffe9ce; --shade: 14 5 14;
+  --fur: #0f272d; --key: #e8bd6a; --key-ink: #2a0910; --low: #6d2432; --low-ink: #fff0dd; --done: #ffffff; --todo: #ffeccb; --mark: #ffe9ce; --card: 14px; --patch: 25px;
+}
+/* what the heat camera shows on its screen */
+[data-world="heat"] {
+  --ink: #ecfff8; --soft: #a9cfc6; --satin: rgb(9 9 30 / .86); --edge: #58e6bb; --sew: #58e6bb; --tape: #ffe07a; --name: #1a0a2c; --felt: #0b0a20; --thread: #ecfff8; --shade: 0 0 12;
+  --fur: #1a0838; --key: #ffb52e; --key-ink: #1a0a2c; --low: #2d2659; --low-ink: #ecfff8; --done: #fff2a0; --todo: #8a63c9; --mark: #58e6bb; --card: 0; --patch: 0;
+}
+/* a pass for behind the stage */
+[data-world="sequins"] {
+  --ink: #17111f; --soft: #584e66; --satin: #fcfaff; --edge: #cdc1e4; --sew: #6f35e0; --tape: #17111f; --name: #ffe27a; --felt: #17111f; --thread: #fcfaff; --shade: 8 3 22;
+  --fur: #1c1a3a; --key: #ff6b9c; --key-ink: #2c0414; --low: #e6def6; --low-ink: #17111f; --done: #ffffff; --todo: #e6dcff; --mark: #fcfaff; --card: 20px; --patch: 25px;
+}
 [data-night] {
-  --ink: #f6ead4; --soft: #b9bbd9; --satin: #161c42; --sheen: rgb(42 51 104 / .8); --edge: #0c1130; --sew: #6f7cc4;
-  --tape: #232c60; --name: #ffc98f; --felt: #0b1030; --fur: #0b1030; --shade: 2 4 20;
-  --seam: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='6'%3E%3Cpath d='M3 4H10.500' stroke='%23000' stroke-opacity='.4' stroke-width='2.200' stroke-linecap='round'/%3E%3Cpath d='M3 2.800H10.500' stroke='%236f7cc4' stroke-width='2.200' stroke-linecap='round'/%3E%3C/svg%3E");
+  --ink: #f6ead4; --soft: #b9bbd9; --satin: #161c42; --sheen: rgb(42 51 104 / .8); --edge: #3a4684; --sew: #8f9be0; --tape: #232c60; --name: #ffc98f; --felt: #0b1030; --thread: #fff0d8; --shade: 2 4 20;
+  --fur: #0b1030; --key: #ffc98f; --key-ink: #231403; --low: #2b356e; --low-ink: #f6ead4; --done: #fff0d8; --todo: #ffedd2; --mark: #fff0d8;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -33,8 +72,8 @@ html[data-nofur] .flat { display: block; }
 .flat.heart { color: #8d1c12; transform-origin: 50% 52%; animation: beat var(--beat, 0s) infinite; }
 @keyframes beat { 0%, 40%, 100% { transform: scale(1); } 12% { transform: scale(1.09); } 26% { transform: scale(1.05); } }
 ::selection { background: var(--name); color: var(--tape); }
-:focus-visible { outline: 3px solid var(--thread); outline-offset: 3px; border-radius: 6px; }
-.label :focus-visible, .sheet :focus-visible { outline-color: var(--name); }
+:focus-visible { outline: 3px solid var(--mark); outline-offset: 3px; border-radius: 6px; }
+.label :focus-visible, .sheet :focus-visible { outline-color: var(--sew); }
 a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 1.5px; }
 ul { list-style: none; padding: 0; }
 button, input { font: inherit; color: inherit; }
@@ -53,9 +92,12 @@ button, a { touch-action: manipulation; }
 .home { display: block; padding: 6px 4px; }
 .wordmark { display: block; height: 32px; fill: none; stroke-width: 4.600; stroke-linecap: round; stroke-dasharray: 5.400 5.200; }
 .wordmark .sh { stroke: rgb(var(--shade) / .55); transform: translateY(1.800px); }
-.wordmark .th { stroke: var(--thread); }
-.tagbtn { display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: 12px; font: 650 15px/1 var(--body); text-decoration: none; background: url("/felt.png"), var(--felt); color: var(--thread); box-shadow: 0 2px 5px rgb(var(--shade) / .5); transition: transform .12s var(--out); }
+.wordmark .th { stroke: var(--mark); }
+.tags { display: flex; gap: 8px; }
+.tagbtn { position: relative; display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: min(var(--patch), 12px); font: 650 15px/1 var(--body); text-decoration: none; background: url("/felt.png"), var(--felt); color: var(--thread); box-shadow: 0 2px 5px rgb(var(--shade) / .5); transition: transform .12s var(--out); }
 .tagbtn:active { transform: scale(.94); }
+.tagbtn[aria-current] { text-decoration: underline 2px var(--sew); text-underline-offset: 6px; }
+.tagbtn em { top: -3px; right: -3px; }
 
 /* the satin care label: sewn on along its top edge, hanging free below */
 .label {
@@ -63,7 +105,7 @@ button, a { touch-action: manipulation; }
   background:
     linear-gradient(97deg, transparent 12%, var(--sheen) 31%, transparent 47%, rgb(var(--shade) / .035) 68%, transparent 86%),
     repeating-linear-gradient(0deg, rgb(var(--shade) / .035) 0 1px, transparent 1px 3px), var(--satin);
-  border-radius: 2px 2px 5px 5px;
+  border-radius: var(--card);
   box-shadow: inset 5px 0 0 -1px var(--edge), inset -5px 0 0 -1px var(--edge), 0 1px 1px rgb(var(--shade) / .45), 0 14px 22px -8px rgb(var(--shade) / .6);
 }
 .label::before { content: ""; position: absolute; inset: 7px 9px auto; height: 6px; background: var(--seam) repeat-x; }
@@ -83,20 +125,21 @@ button, a { touch-action: manipulation; }
   background: repeating-linear-gradient(90deg, rgb(var(--shade) / .05) 0 1px, transparent 1px 3px), var(--tape);
   box-shadow: 0 0 0 1px rgb(var(--shade) / .1), 0 1px 3px rgb(var(--shade) / .34);
 }
+.say .tape { font-size: clamp(.72em, calc(24.500em / var(--n, 1)), 1em); text-wrap: balance; }
 .tapes { display: grid; gap: 8px; justify-items: center; width: 100%; }
 .tapes li { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 4px 9px; }
 .tapes .tape { font-size: 20px; }
 
 /* felt patches, sewn on with a running stitch */
 .btn {
-  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 8px 24px; border: 0; border-radius: 13px; cursor: pointer;
-  font: 650 17px/1.15 var(--body); text-decoration: none; text-align: center; color: var(--thread); background: url("/felt.png"), var(--felt);
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 50px; padding: 8px 24px; border: 0; border-radius: var(--patch); cursor: pointer;
+  font: 650 17px/1.15 var(--body); text-decoration: none; text-align: center; color: var(--key-ink); background: url("/felt.png"), var(--key);
   box-shadow: 0 1px 1px rgb(var(--shade) / .4), 0 4px 8px -2px rgb(var(--shade) / .5); transition: transform .12s var(--out), filter .15s;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .btn::before { content: ""; position: absolute; inset: 3px; border: 9px solid transparent; border-image: var(--round) 15 / 9px round; pointer-events: none; }
 .btn:active { transform: scale(.97); }
-.btn.quiet { color: var(--ink); background: url("/felt.png"), var(--edge); box-shadow: 0 1px 1px rgb(var(--shade) / .25), 0 2px 5px -2px rgb(var(--shade) / .4); }
+.btn.quiet { color: var(--low-ink); background: url("/felt.png"), var(--low); box-shadow: 0 1px 1px rgb(var(--shade) / .25), 0 2px 5px -2px rgb(var(--shade) / .4); }
 .btn.quiet::before { filter: brightness(.42) sepia(1) saturate(1.600); }
 .btn:disabled { opacity: .5; cursor: default; }
 @media (hover: hover) and (pointer: fine) { .btn:hover, .tagbtn:hover { filter: brightness(1.18); } .btn.quiet:hover { filter: brightness(1.05); } }
@@ -108,9 +151,9 @@ button, a { touch-action: manipulation; }
 .press:focus-visible { outline-offset: -2px; border-radius: 50%; }
 .ring { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; stroke-linecap: round; fill: none; }
 .hole { stroke: rgb(var(--shade) / .5); stroke-width: 3; stroke-dasharray: .1 40; }
-.chalk { stroke: var(--chalk); stroke-width: 3.200; stroke-opacity: .82; }
+.chalk { stroke: var(--todo); stroke-width: 3.200; stroke-opacity: .82; }
 .thread { filter: drop-shadow(0 2px 1px rgb(var(--shade) / .75)); }
-.thread path { stroke: var(--thread); stroke-width: 6.600; stroke-dasharray: 16; animation: sew .14s var(--out); }
+.thread path { stroke: var(--done); stroke-width: 6.600; stroke-dasharray: 16; animation: sew .14s var(--out); }
 @keyframes sew { from { stroke-dashoffset: 16; } }
 
 /* a strip of the same satin, for one quiet line under the hand */
@@ -127,7 +170,8 @@ button, a { touch-action: manipulation; }
 .ribbon a svg { padding: 1px; }
 .ribbon a:active { transform: scale(.94); }
 .ribbon a[aria-current] { opacity: 1; }
-.ribbon em { position: absolute; top: 12px; margin-left: 27px; width: 11px; height: 11px; border-radius: 50%; background: var(--name); box-shadow: 0 0 0 2px var(--thread); overflow: hidden; text-indent: 20px; white-space: nowrap; animation: knot .4s var(--out); }
+.ribbon em { top: 12px; margin-left: 27px; }
+.ribbon em, .tagbtn em { position: absolute; width: 11px; height: 11px; border-radius: 50%; background: #e0263c; box-shadow: 0 0 0 2px #fff; overflow: hidden; text-indent: 20px; white-space: nowrap; animation: knot .4s var(--out); }
 .ribbon a:has(em) { opacity: 1; }
 @keyframes knot { from { transform: scale(0); } }
 .ribbon a[aria-current] span { box-shadow: 0 3px 0 -0.500px var(--sew); }
@@ -140,7 +184,7 @@ button, a { touch-action: manipulation; }
   .top { grid-column: 1 / -1; } .stage > .label { align-self: center; justify-self: end; min-height: 108px; padding: 20px 20px 13px; } .tray { min-height: 0; }
   .pad { grid-area: 2 / 2 / 4 / 3; width: min(66svh, 42vw); } .stage > .sky { grid-area: 2 / 2 / 4 / 3; width: 52vw; min-height: 0; }
 }
-.stage.long { grid-template: auto auto / minmax(0, 1fr); }
+.stage.long { grid-template: auto auto / minmax(0, 1fr); align-content: start; }
 .stage.long > .label { justify-self: center; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
@@ -152,10 +196,10 @@ button, a { touch-action: manipulation; }
 .words button[aria-pressed="true"] { color: var(--name); background: repeating-linear-gradient(90deg, rgb(var(--shade) / .05) 0 1px, transparent 1px 3px), var(--tape); box-shadow: 0 0 0 1px rgb(var(--shade) / .1), 0 1px 3px rgb(var(--shade) / .34); }
 
 /* felt sewn to the bottom of the fur: scroll down to it */
-.stage.peek { min-height: calc(100vh - var(--tabs) - 42px); min-height: calc(100svh - var(--tabs) - 42px); padding-bottom: 14px; }
+.stage.peek { min-height: calc(100vh - var(--tabs) - 66px); min-height: calc(100svh - var(--tabs) - 66px); padding-bottom: 14px; }
 .sheet {
-  position: relative; padding: 38px max(20px, env(safe-area-inset-right, 0px)) calc(var(--tabs) + 34px) max(20px, env(safe-area-inset-left, 0px)); display: grid; gap: 18px; justify-items: center; text-align: center;
-  background: var(--seam) 0 11px repeat-x, url("/felt.png"), #f0cfa9; box-shadow: 0 -5px 14px rgb(var(--shade) / .5), inset 0 1px 0 #ffe9cf;
+  position: relative; padding: 25px max(20px, env(safe-area-inset-right, 0px)) calc(var(--tabs) + 34px) max(20px, env(safe-area-inset-left, 0px)); display: grid; gap: 18px; justify-items: center; text-align: center;
+  background: var(--seam) 0 8px repeat-x, url("/felt.png"), #f0cfa9; box-shadow: 0 -5px 14px rgb(var(--shade) / .5), inset 0 1px 0 #ffe9cf;
 }
 .sheet p { max-width: 46ch; color: #57301c; text-wrap: pretty; }
 .sheet h2 { font: 700 clamp(27px, 7.700vw, 38px)/1.06 var(--display); text-wrap: balance; }
@@ -182,7 +226,7 @@ button, a { touch-action: manipulation; }
 
 /* --- the heart --- */
 .wave { width: 100%; height: 62px; fill: none; }
-.wave path { stroke: var(--name); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 9 5; vector-effect: non-scaling-stroke; }
+.wave path { stroke: var(--sew); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 9 5; vector-effect: non-scaling-stroke; }
 
 /* --- the long care label (About) --- */
 .stage > .label.tall { width: min(100%, 640px); text-align: left; padding: 34px clamp(20px, 6vw, 44px) 30px; margin-bottom: 8px; }
@@ -206,7 +250,84 @@ label.set { cursor: pointer; }
 [role="switch"]:checked { background-color: var(--sew); }
 [role="switch"]:checked::before { transform: translateX(26px); }
 
+/* --- yours: what waits here, and what happened --- */
+.mine { display: grid; gap: 18px; }
+.mine li { display: grid; grid-template-columns: 38px 1fr; gap: 4px 12px; align-items: start; }
+.mine svg, .diary svg { color: var(--sew); }
+.mine svg { width: 38px; height: 38px; }
+.mine b { display: block; }
+.mine p { color: var(--soft); } .mine p b { color: var(--ink); }
+.mine .row { grid-column: 2; justify-content: start; margin: 4px 0 0; }
+.mine .btn { min-height: 46px; padding: 6px 14px; font-size: 15px; }
+.diary { display: grid; gap: 13px; }
+.diary li { display: grid; grid-template-columns: 26px 1fr auto; gap: 11px; align-items: baseline; }
+.diary svg { width: 26px; height: 26px; align-self: start; }
+.diary .me svg { opacity: .55; }
+.diary time { white-space: nowrap; }
+
 /* a question on top of everything: is this device yours too? */
 .ask { margin: auto; padding: 0; border: 0; background: none; width: min(calc(100% - 32px), 440px); overflow: visible; color: inherit; }
 .ask::backdrop { background: rgb(var(--shade) / .6); }
 .ask .label { width: 100%; }
+
+/* --- the other places: the same parts, made of something else --- */
+[data-world] .label { background: var(--satin); box-shadow: 0 1px 1px rgb(var(--shade) / .4), 0 16px 26px -9px rgb(var(--shade) / .65); }
+[data-world] .label::before { inset: 7px; height: auto; background: none; border: 1.5px solid var(--edge); border-radius: calc(var(--card) - 4px); pointer-events: none; }
+[data-world] .strip { background: var(--satin); border-radius: min(var(--card), 8px); }
+[data-world] .btn, [data-world] .btn.quiet, [data-world] .tagbtn { background: var(--key); }
+[data-world] .btn.quiet { background: var(--low); } [data-world] .tagbtn { background: var(--felt); }
+[data-world] .btn::before { display: none; }
+[data-world] .ribbon { background: var(--felt); }
+[data-world] .wordmark { stroke-dasharray: none; }
+[data-world] .tape { background: var(--tape); }
+[data-world] [role="switch"] { background-image: none; } [data-world] [role="switch"]::before { background: #fffaf0; }
+[data-world] .sheet { background: var(--satin); box-shadow: 0 -5px 18px rgb(var(--shade) / .5); }
+[data-world] .sheet p, [data-world] .sheet .note { color: var(--soft); }
+[data-world] .land { fill: var(--edge); stroke: var(--edge); } [data-world="petals"] .land { fill: #7a3a4c; stroke: #7a3a4c; } [data-world="heat"] .land { fill: #473a86; stroke: #473a86; }
+[data-world] .way { stroke: var(--sew); } [data-world] .town { stroke: var(--ink); } [data-world] .knot { fill: var(--sew); stroke: var(--ink); }
+[data-world] .label::after { content: none; position: absolute; pointer-events: none; }
+/* rings of dots instead of stitches */
+:is([data-world="snow"], [data-world="cave"], [data-world="sequins"], [data-world="petals"], [data-world="sand"]) .thread path { stroke-dasharray: .1 40; stroke-width: 11; animation: none; }
+:is([data-world="snow"], [data-world="cave"], [data-world="sequins"], [data-world="petals"], [data-world="sand"]) .chalk { stroke-dasharray: .1 40; stroke-width: 6; stroke-opacity: 1; }
+
+/* needle holes only make sense in cloth, and as little pokes in snow and sand */
+:is([data-world="window"], [data-world="cave"], [data-world="petals"], [data-world="heat"], [data-world="sequins"]) .hole { stroke: none; }
+
+/* snow has settled on the sign, and on everything else that has an upper edge */
+[data-world="snow"] .label::after { content: ""; inset: -9px -5px auto; height: 22px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 450 22' preserveAspectRatio='none'%3E%3Cpath d='M4 13C1 4 14 1 30 3C70-1 110 4 150 2C200-1 250 5 300 2C350 0 400 4 430 2C446 2 451 7 446 14C440 21 428 15 414 14C398 13 392 21 376 19C360 17 352 12 330 13C300 14 296 22 272 19C250 16 240 12 214 13C190 14 184 19 164 17C144 15 130 12 108 14C90 16 84 22 64 19C46 16 38 13 24 17C14 20 7 20 4 13Z' fill='%23fff'/%3E%3C/svg%3E") center / 100% 100% no-repeat; filter: drop-shadow(0 2px 2px rgb(20 40 80 / .3)); }
+[data-world="snow"] .btn, [data-world="snow"] .tagbtn { box-shadow: inset 0 3px 0 #fff, 0 4px 9px -2px rgb(var(--shade) / .55); }
+[data-world="snow"] .ribbon { box-shadow: inset 0 4px 0 #fff, 0 -3px 12px rgb(var(--shade) / .35); }
+
+/* a stub with two punched notches and a line to tear along */
+[data-world="window"] .label { padding-top: 40px; background: radial-gradient(circle at 0 27px, #0000 8px, var(--satin) 8.500px) left / 51% 100% no-repeat, radial-gradient(circle at 100% 27px, #0000 8px, var(--satin) 8.500px) right / 51% 100% no-repeat; box-shadow: none; filter: drop-shadow(0 12px 12px rgb(var(--shade) / .55)); }
+[data-world="window"] .label::before { inset: 26px 15px auto; border: 0; border-top: 2px dashed var(--edge); border-radius: 0; }
+[data-world="window"] .label::after { content: ""; inset: 9px 20px auto; height: 10px; opacity: .85; background: repeating-linear-gradient(90deg, var(--ink) 0 2px, #0000 2px 5px, var(--ink) 5px 6px, #0000 6px 10px, var(--ink) 10px 13px, #0000 13px 15px, var(--ink) 15px 16px, #0000 16px 21px); }
+[data-world="window"] .stage > .label.tall { padding-top: 48px; }
+[data-world="window"] .thread path { stroke-width: 4; } [data-world="window"] .thread { filter: drop-shadow(0 0 5px rgb(255 200 110 / .9)); }
+
+/* torn along the top and the bottom */
+[data-world="sand"] .stage > .label { rotate: -.7deg; }
+[data-world="sand"] .label::before, [data-world="sand"] .label::after { content: ""; inset: -6px 0 auto; height: 7px; border: 0; border-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 7' preserveAspectRatio='none'%3E%3Cpath d='M0 7V4L9 2L17 4L26 1L38 3L45 2L57 5L66 2L79 3L88 0L99 3L112 2L121 4L133 1L141 3L155 2L164 5L176 2L187 3L196 1L208 4L220 3V7Z' fill='%23f9ebca'/%3E%3C/svg%3E") 0 0 / 220px 7px repeat-x; }
+[data-world="sand"] .label::after { inset: auto 0 -6px; rotate: 180deg; }
+
+/* four screws */
+[data-world="cave"] .label::after { content: ""; inset: 15px; background: conic-gradient(from 0deg, #0000 0 100%), radial-gradient(circle at 4px 4px, #a98b63 3px, #0000 3.500px), radial-gradient(circle at calc(100% - 4px) 4px, #a98b63 3px, #0000 3.500px), radial-gradient(circle at 4px calc(100% - 4px), #a98b63 3px, #0000 3.500px), radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), #a98b63 3px, #0000 3.500px); }
+[data-world="cave"] .thread { filter: none; }
+
+/* deep lacquer, with the light of the window on it */
+[data-world="petals"] .label, [data-world="petals"] .strip { background: linear-gradient(168deg, rgb(255 255 255 / .16), #0000 34%), var(--satin); }
+[data-world="petals"] .thread, [data-world="sequins"] .thread { filter: none; }
+:is([data-world="petals"], [data-world="sequins"]) .ring { filter: drop-shadow(0 0 1px rgb(var(--shade))) drop-shadow(0 0 2px rgb(var(--shade))); }
+:is([data-world="petals"], [data-world="sequins"]) .home { padding: 5px 12px; border-radius: min(var(--patch), 14px); background: var(--felt); }
+
+/* corners of a viewfinder */
+[data-world="heat"] .label { box-shadow: none; }
+[data-world="heat"] .label::before { inset: 6px; border: 0; background: linear-gradient(var(--edge) 0 0) 0 0 / 20px 2px, linear-gradient(var(--edge) 0 0) 0 0 / 2px 20px, linear-gradient(var(--edge) 0 0) 100% 0 / 20px 2px, linear-gradient(var(--edge) 0 0) 100% 0 / 2px 20px, linear-gradient(var(--edge) 0 0) 0 100% / 20px 2px, linear-gradient(var(--edge) 0 0) 0 100% / 2px 20px, linear-gradient(var(--edge) 0 0) 100% 100% / 20px 2px, linear-gradient(var(--edge) 0 0) 100% 100% / 2px 20px; background-repeat: no-repeat; }
+[data-world="heat"] .strip { box-shadow: none; }
+[data-world="heat"] .thread path { stroke-width: 5; stroke-linecap: butt; } [data-world="heat"] .thread { filter: drop-shadow(0 0 6px rgb(255 190 60 / .8)); }
+[data-world="heat"] .chalk { stroke-linecap: butt; }
+
+/* foil across the top, and a slot for the ribbon it hangs on */
+[data-world="sequins"] .label { padding-top: 44px; background: radial-gradient(44px 7px at 50% 17px, rgb(var(--shade) / .8) 96%, #0000) , linear-gradient(100deg, #ffd6e8, #c9f4ff 22%, #fff3bf 42%, #e3ccff 62%, #c8ffe6 80%, #ffd6e8) top / 100% 33px no-repeat, var(--satin); }
+[data-world="sequins"] .label::before { content: none; }
+[data-world="sequins"] .stage > .label.tall { padding-top: 56px; }

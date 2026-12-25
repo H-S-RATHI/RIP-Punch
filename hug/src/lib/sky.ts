@@ -1,7 +1,8 @@
 /* The 3AM Sky: everyone with Hold On open at night (22:00 to 5:00 on their own clock) is a light.
-   sky = a sorted set, one member per light, score = last seen. light:<id> → uid, so warmth can reach its person.
+   sky = a sorted set, one member per light, score = last seen. light:<id> → [uid, city, country], so warmth can reach its
+   person, and the one who sent it can remember where it went.
    A light's id lasts one night (noon to noon, their time), so nobody can follow a person from night to night. */
-import { redis } from "./redis.ts";
+import { parse, redis } from "./redis.ts";
 import { mark } from "./server.ts";
 import type { Spot } from "./place.ts";
 
@@ -22,6 +23,14 @@ export async function shine(uid: string, at: Spot, hour: number, now: number): P
   const { id, off } = lightOf(uid, hour, now);
   const light: Light = [id, at.city, at.country, at.lat ?? 0, at.lon ?? off / 4, off]; // no town: their clock tells their longitude
   const [added] = await redis(["ZADD", "sky", now, JSON.stringify(light)]);
-  if (added === 1) await redis(["SET", `light:${id}`, uid, "EX", 2 * 86400]);
+  if (added === 1) await redis(["SET", `light:${id}`, JSON.stringify([uid, at.city, at.country]), "EX", 2 * 86400]);
   return id;
+}
+
+/* turn someone's light off: out of tonight's sky, and last night's */
+export const nightsOf = (uid: string, now: number) => { const day = Math.floor(now / 86400e3); return [-2, -1, 0, 1].map((d) => mark(`night ${day + d}`, uid)); };
+export async function dim(uid: string, now: number) {
+  const ids = nightsOf(uid, now), all = (await redis(["ZRANGE", "sky", 0, -1]))[0] as string[];
+  const gone = all.filter((s) => ids.includes(parse<Light>(s)?.[0] ?? ""));
+  await redis(...(gone.length ? [["ZREM", "sky", ...gone]] : []), ["DEL", ...ids.map((n) => `light:${n}`)]);
 }

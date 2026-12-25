@@ -1,7 +1,7 @@
 "use client";
 /* The parts every page is sewn from: the satin care label, woven name tapes, felt buttons, the ring of stitches you sew by
    holding, and the ribbon at the bottom. */
-import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useApp } from "./app";
@@ -45,11 +45,14 @@ const TROUBLE = {
   full: "So many people are holding on that Hold On needs a rest. Your holds are safe on this device and will be sent later.",
 };
 export function Header() {
-  const { state } = useApp();
+  const { state, news, seenAt } = useApp(), fresh = news.some((h) => h.at > seenAt), at = usePathname();
   return (
     <header className="top">
       <Link href="/" className="home"><Wordmark /></Link>
-      <Link href="/about" className="tagbtn">About</Link>
+      <nav className="tags" aria-label="More">
+        <Link href="/you" className="tagbtn" aria-current={at === "/you" ? "page" : undefined}>Yours{fresh && <em>, something happened</em>}</Link>
+        <Link href="/about" className="tagbtn" aria-current={at === "/about" ? "page" : undefined}>About</Link>
+      </nav>
       {state !== "ok" && <p className="strip" role="status">{TROUBLE[state]}</p>}
     </header>
   );
@@ -57,9 +60,9 @@ export function Header() {
 
 const TABS = [["/", "Hold", "hold"], ["/live", "Live", "live"], ["/hug", "Hug", "hug"], ["/sky", "Sky", "sky"], ["/heart", "Heart", "heart"]] as const;
 export function Ribbon() {
-  const at = usePathname(), { news, near } = useApp();
+  const at = usePathname(), { news, seenAt, near } = useApp();
   // a red knot: something is waiting for you there
-  const knot: Record<string, string | false> = { "/": news.length > 0 && "someone held on with you", "/live": near.hand && "someone is here right now", "/heart": near.heart && "someone is here right now" };
+  const knot: Record<string, string | false> = { "/": news.some((h) => h.at > seenAt) && "someone held on with you", "/live": near.hand && "someone is here right now", "/heart": near.heart && "someone is here right now" };
   return (
     <nav className="ribbon" aria-label="Ways to hold on">
       {TABS.map(([href, name, icon]) => {
@@ -91,7 +94,10 @@ export function Label({ turn, children, className = "" }: { turn?: string | numb
 }
 
 /* a woven name tape, like the ones in school clothes: a stranger's town */
-export const Tape = ({ at }: { at: Place }) => <span className="tape">{somewhere(at) ? land(at.country) || "far away" : [at.city, land(at.country)].filter(Boolean).join(", ")}</span>;
+export const Tape = ({ at }: { at: Place }) => {
+  const name = somewhere(at) ? land(at.country) || "far away" : [at.city, land(at.country)].filter(Boolean).join(", ");
+  return <span className="tape" style={{ "--n": name.length } as CSSProperties}>{name}</span>; // --n: long names are written smaller
+};
 /* "someone in LAGOS, NIGERIA", or "someone far away" when their town isn't known */
 export const Someone = ({ at, big }: { at: Place; big?: boolean }) => <>{big ? "Someone" : "someone"} {somewhere(at) && !at.country ? "far away" : <>in <Tape at={at} /></>}</>;
 

@@ -35,6 +35,7 @@ export function run(cmd: (string | number)[]): unknown {
     case "INCR": { const n = +(get<string>(k) ?? 0) + 1; db.set(k, String(n)); return n; }
     case "EXPIRE": if (get(k) === undefined) return 0; dies.set(k, Date.now() + +a[0] * 1000); return 1;
     case "LPUSH": return get<string[]>(k, () => [])!.unshift(...a.reverse());
+    case "LPOP": return list(k).shift() ?? null;
     case "LTRIM": if (db.has(k)) db.set(k, cut(list(k), +a[0], +a[1])); return "OK";
     case "LRANGE": return cut(list(k), +a[0], +a[1]);
     case "HSET": { const h = get<Map<string, string>>(k, () => new Map())!; for (let i = 0; i < a.length; i += 2) h.set(a[i], a[i + 1]); return 1; }
@@ -54,7 +55,7 @@ export function run(cmd: (string | number)[]): unknown {
       return added;
     }
     case "ZREM": return a.filter((m) => get<Map<string, string>>(k)?.delete(m)).length;
-    case "ZRANGE": return cut(ranked(k), +a[0], +a[1]).map((x) => x[0]);
+    case "ZRANGE": { const r = cut(ranked(k), +a[0], +a[1]); return a[2] === "WITHSCORES" ? r.flat() : r.map((x) => x[0]); }
     case "ZREVRANGE": { const r = cut(ranked(k).reverse(), +a[0], +a[1]); return a[2] === "WITHSCORES" ? r.flat() : r.map((x) => x[0]); }
     case "ZCOUNT": return ranked(k).filter(([, s]) => +s >= score(a[0]) && +s <= score(a[1])).length;
     case "ZREMRANGEBYSCORE": { const x = ranked(k).filter(([, s]) => +s >= score(a[0]) && +s <= score(a[1])); x.forEach(([m]) => get<Map<string, string>>(k)!.delete(m)); return x.length; }

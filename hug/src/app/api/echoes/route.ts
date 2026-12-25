@@ -1,17 +1,19 @@
 /* GET → strangers' saved holds to hold on with, the same for everybody: { pool } (hands), or { beats } (heartbeats) with
-   ?k=beats. Both are sorted by score: holds nobody has matched yet come first, the longest
-   waiting at the very front, then matched ones, least recently matched first. So every hold gets its stranger. */
-import { redis, parseAll } from "../../../lib/redis.ts";
-import { mark, route, shared } from "../../../lib/server.ts";
+   ?k=beats. Both are sorted by score: holds nobody has matched yet come first (free), the longest
+   waiting at the very front, then matched ones, least recently matched first. So every hold gets its stranger.
+   GET ?id= → { echo }: one hand, for someone who was sent a link to it; null if it isn't here any more. */
+import { redis, parse, parseAll } from "../../../lib/redis.ts";
+import { json, mark, route, shared, UUID } from "../../../lib/server.ts";
 import { MATCHED } from "../../../lib/pool.ts";
 import { MAX_MS, type Echo } from "../../../lib/rules.ts";
 
-export const GET = route((req) => {
-  const k = new URL(req.url).searchParams.get("k") === "beats" ? "beats" : "pool";
+export const GET = route(async (req) => {
+  const q = new URL(req.url).searchParams, one = q.get("id"), k = q.get("k") === "beats" ? "beats" : "pool";
+  if (one) return json({ echo: UUID.test(one) ? parse<Echo>(parse<{ m: string }>((await redis(["GET", `owner:${one.toLowerCase()}`]))[0])?.m) : null });
   return shared(k, async () => {
-    let [list] = (await redis(["ZRANGE", k, 0, 39])) as string[][];
-    if (k === "pool" && !list?.length) list = await moveOldHolds();
-    return { [k]: parseAll<Echo>(list) };
+    let [list] = (await redis(["ZRANGE", k, 0, 39, "WITHSCORES"])) as string[][];
+    if (k === "pool" && !list?.length) list = (await moveOldHolds()).flatMap((m) => [m, String(MATCHED)]);
+    return { [k]: list.flatMap((m, i) => { const e = i % 2 ? null : parse<Echo>(m); return e ? [{ ...e, ...(Number(list[i + 1]) < MATCHED && { free: 1 }) }] : []; }) };
   });
 });
 

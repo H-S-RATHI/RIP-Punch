@@ -1,9 +1,10 @@
 "use client";
 /* Two Strangers: hold hands live, for 5 seconds, with someone who is on Hold On right now.
-   Nobody within a minute → offer a hand that was left here earlier (Echo Hold, the home page). */
+   Nobody within a minute → stand in line, or hold a hand that was left here earlier (Echo Hold, the home page). */
 import { useEffect, useState } from "react";
+import { placeOf } from "../../components/fur";
 import { Share } from "../../components/holds";
-import { Together } from "../../components/together";
+import { Together, useLine } from "../../components/together";
 import { Btn, Header, Label, Pad, Someone, Tape } from "../../components/ui";
 import { ago, get, inWhere, many, raw, secs, setRaw, where } from "../../lib/client";
 import { WORDS } from "../../lib/rules";
@@ -15,22 +16,23 @@ export default function Live() {
   const [word, setWord] = useState(WORDS[0]);
   const [mine, setMine] = useState<Hand[]>([]);
   useEffect(() => { const w = raw("word"); if (w && WORDS.includes(w)) setWord(w); setMine(get("hands", [])); }, []);
+  const line = useLine(false);
   const pick = (w: string) => { setWord(w); setRaw("word", w); };
 
   return (
     <Together kind="hand" say={{ word }} keep="hands" onDone={() => setMine(get("hands", []))}>
-      {({ phase, lost, them, holding, theyHold, slow, ms, grip, again }) => (
+      {({ phase, lost, called, match, them, holding, theyHold, slow, ms, grip, again }) => (
         <main className="stage">
           <Header />
-          <Label turn={phase === "paired" ? `p${holding}${holding && theyHold}` : `${phase}${lost}`}>
+          <Label turn={phase === "paired" ? `p${holding}${holding && theyHold}` : `${phase}${lost}${!!called}${phase === "alone" && !!line.since}`}>
             {phase === "waiting" ? (
-              <><p className="say">{lost ? "They had to go. Looking for someone else" : "Looking for someone who's here right now"}</p><p className="more">You'll hold hands for 5 seconds. Then you each see the other's town, and one word.</p></>
+              <><p className="say">{lost ? "They had to go. Looking for someone else" : called ? `We've told ${many(called, "person", "people")} in line` : "Looking for someone who's here right now"}</p><p className="more">{called ? "They wanted to be told when someone comes. Give them a moment to get here." : "You'll hold hands for 5 seconds. Then you each see the other's town, and one word."}</p></>
             ) : phase === "done" && them ? (
               <><p className="say">You held hands with <Someone at={them} /></p><p className="more">Their word for you: <b>{them.word}</b></p></>
             ) : phase === "gone" ? (
               <><p className="say">The stranger had to go.</p><p className="more">It happens. Someone else may be here.</p></>
             ) : phase === "alone" ? (
-              <><p className="say">No one came this time.</p><p className="more">Strangers have left their hands here for you, though.</p></>
+              <><p className="say">{line.say}</p><p className="more">{line.more}</p></>
             ) : holding && theyHold ? (
               <><p className="time" aria-hidden>{secs(ms)}<small>seconds</small></p><p className="more">You're holding hands. Don't let go.</p></>
             ) : holding ? (
@@ -57,10 +59,12 @@ export default function Live() {
               </div>
             ) : phase === "done" ? (
               <>{mine.length > 1 && <p className="strip note">{many(mine.length, "hand")} held so far. Before this: <Tape at={mine[1]} /> {ago(Date.now() - mine[1].at)}</p>}<div className="row">
-                {them && <Share card={{ kind: "live", line: "I held hands with a stranger in", tape: where(them), small: `Their word for me: ${them.word}` }} text={`I held hands, live, with a stranger ${inWhere(them)}. Their word for me: ${them.word}. #HangInTherePunch`} />}
+                {them && <Share card={{ kind: "live", ground: placeOf(match), line: "I held hands with a stranger in", tape: where(them), small: `Their word for me: ${them.word}` }} text={`I held hands, live, with a stranger ${inWhere(them)}. Their word for me: ${them.word}. #HangInTherePunch`} />}
                 <Btn quiet onClick={again}>Another hand</Btn></div></>
-            ) : phase === "gone" || phase === "alone" ? (
+            ) : phase === "gone" ? (
               <div className="row"><Btn onClick={again}>Look again</Btn><Btn quiet href="/">Hold a hand they left</Btn></div>
+            ) : phase === "alone" ? (
+              <div className="row">{line.button}<Btn quiet onClick={again}>Look again</Btn><Btn quiet href="/">Hold a hand somebody left</Btn></div>
             ) : null}
           </div>
         </main>

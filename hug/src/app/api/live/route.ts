@@ -5,14 +5,16 @@
    Holding: each side reports how long it has been holding; the server judges "together" from both reports, so nobody
    can finish alone. A ticket (t) is a random id per search, known only to its own page; the other side only ever sees a
    mark of it (o), enough to read that side's grip but not to write it. uids never reach the other side.
-   If nobody comes within 5 seconds, a few people with notifications on are asked to come (rate-limited both ways).
+   If nobody comes within 5 seconds, people who are standing in line are told (they asked to be), then a few others with
+   notifications on (rate-limited both ways). The line: "line:hand" and "line:heart", uid → since when, for a day at most.
    Two people holding on together also carry the world's one hug (lib/hug.ts). */
 import { redis, parse } from "../../../lib/redis.ts";
 import { bad, json, mark, read, route, UUID } from "../../../lib/server.ts";
-import { invite } from "../../../lib/push.ts";
+import { ask, invite } from "../../../lib/push.ts";
+import { write } from "../../../lib/pool.ts";
 import { pub, spot, type Spot } from "../../../lib/place.ts";
 import { pass } from "../../../lib/hug.ts";
-import { isBpm, MAX_MS, SLACK_MS, WORDS } from "../../../lib/rules.ts";
+import { isBpm, LINE_MS, MAX_MS, SLACK_MS, WORDS, type News } from "../../../lib/rules.ts";
 
 const TTL = 300; // a match is kept for 5 minutes
 const LOBBY_S = 15; // the waiting spot is kept 15s after it was last refreshed…
@@ -21,14 +23,21 @@ const INVITE_AFTER_MS = 5000; // nobody came within 5s: ask people who have noti
 const FRESH_MS = 6000; // a side counts as holding only if it reported in the last 6s
 const GONE_MS = 20000; // no word from the other side for 20s = they left (some mobile networks freeze for 5-30s)
 
-export type Waiting = Spot & { t: string; uid: string; since: number; seen: number; word: string; bpm?: number; invited?: boolean };
+export type Waiting = Spot & { t: string; uid: string; since: number; seen: number; word: string; bpm?: number; invited?: boolean; called?: number }; // called = how many who stood in line have been told
 type Match = { heart: boolean; a: Waiting; b: Waiting; at: number };
 type Grip = { s: number; seen: number; bye?: 1 }; // s = when this side started holding (server clock), 0 = not holding
 
 /* POST { uid, t, kind: "hand" | "heart", word?, bpm?, town?, ms?, m?, o?, bye? } → { state: "waiting" | "paired" | "done" | "gone", … }
-   ms = how long this page has been holding right now (0 = not holding); m + o = the match, as told by the first "paired" answer */
+   ms = how long this page has been holding right now (0 = not holding); m + o = the match, as told by the first "paired" answer
+   POST { uid, kind, line: true | false } → stand in line, or leave it */
 export const POST = route(async (req) => {
-  const b = await read(req, "t");
+  const body = await read(req);
+  if (body && typeof body.line === "boolean") {
+    const key = body.kind === "heart" ? "line:heart" : "line:hand", now = Date.now(), at = pub(spot(req, body));
+    await redis(body.line ? ["ZADD", key, now, body.uid] : ["ZREM", key, body.uid], ...write(body.uid, { k: "live", me: 1, line: body.line ? 1 : 0, ...(body.kind === "heart" && { heart: 1 }), ...at, at: now }));
+    return json({ ok: true, at: now });
+  }
+  const b = body && typeof body.t === "string" && UUID.test(body.t) ? body : null;
   if (!b) return bad("bad id");
   const t = b.t as string, now = Date.now(), heart = b.kind === "heart", lobby = heart ? "lobby:heart" : "lobby:hand";
   if (heart && !b.bye && !isBpm(b.bpm)) return bad("no heartbeat");
@@ -47,7 +56,7 @@ export const POST = route(async (req) => {
     }
     if (!m) {
       const me: Waiting = {
-        t, uid: b.uid, ...spot(req, b), since: mine ? there.since : now, seen: now, invited: mine && there.invited,
+        t, uid: b.uid, ...spot(req, b), since: mine ? there.since : now, seen: now, invited: mine && there.invited, called: mine ? there.called : 0,
         word: WORDS.includes(String(b.word)) ? String(b.word) : WORDS[0], ...(heart && { bpm: b.bpm as number }),
       };
       if (there && !mine && there.uid !== b.uid) {
@@ -63,11 +72,11 @@ export const POST = route(async (req) => {
         }
       }
       if (!m) {
-        const ask = !me.invited && now - me.since >= INVITE_AFTER_MS;
-        if (ask) me.invited = true;
-        if (ask || !mine || now - there.seen >= REFRESH_MS) await redis(["SET", lobby, JSON.stringify(me), "EX", LOBBY_S]);
-        if (ask) await call(b.uid, heart);
-        return json({ state: "waiting" });
+        const asks = !me.invited && now - me.since >= INVITE_AFTER_MS;
+        if (asks) me.invited = true;
+        if (asks || !mine || now - there.seen >= REFRESH_MS) await redis(["SET", lobby, JSON.stringify(me), "EX", LOBBY_S]);
+        if (asks && (me.called = await call(b.uid, heart))) await redis(["SET", lobby, JSON.stringify(me), "EX", LOBBY_S]);
+        return json({ state: "waiting", called: me.called });
       }
     }
   }
@@ -91,8 +100,9 @@ export const POST = route(async (req) => {
       const [first] = await redis(["SET", `done:${m}`, 1, "EX", TTL, "NX"]);
       // once per match: it counts as a hold in the world total, and the hug passes through both of them
       if (first === "OK") {
-        await redis(["INCR", "total"]);
-        await pass(match.a.uid, match.a, now).then(() => pass(match.b.uid, match.b, now)).catch(console.error);
+        const met = (x: Waiting): News => ({ k: "live", me: 1, ...(heart && { heart: 1 }), ...pub(x), word: heart ? undefined : x.word, bpm: x.bpm, at: now });
+        await redis(["INCR", "total"], ["ZREM", heart ? "line:heart" : "line:hand", match.a.uid, match.b.uid], ...write(match.a.uid, met(match.b)), ...write(match.b.uid, met(match.a)));
+        await pass(match.a.uid, match.a, now).then(() => pass(match.b.uid, match.b, now, false)).catch(console.error); // a knows where it went
       }
     }
     // built field by field: the other side's uid and ticket never leave the server
@@ -105,12 +115,14 @@ export const POST = route(async (req) => {
   });
 });
 
-/* Nobody came: ask up to 5 people. Each person is asked at most once every 3 hours, and each waiting person can cause
-   this at most once every 10 minutes. */
+/* Nobody came: tell the ones who have stood in line the longest (at most every 15 minutes each), or if there are none, ask
+   up to 5 others (at most once every 3 hours each). Each waiting person can cause this at most once every 10 minutes. */
 async function call(uid: string, heart: boolean) {
-  const [first] = await redis(["SET", `invites-from:${uid}`, 1, "EX", 600, "NX"]);
-  if (first !== "OK") return;
-  await invite(uid, 5, "invited", 3 * 3600, heart
-    ? { title: "A stranger is here", body: "Someone wants to share a heartbeat with you. It takes 5 seconds.", url: "/heart" }
-    : { title: "A stranger is here", body: "Someone on Hold On wants to hold hands with you for 5 seconds.", url: "/live" }, 60);
+  const line = heart ? "line:heart" : "line:hand", url = heart ? "/heart" : "/live";
+  const [first, , queue] = await redis(["SET", `invites-from:${uid}`, 1, "EX", 600, "NX"], ["ZREMRANGEBYSCORE", line, "-inf", Date.now() - LINE_MS], ["ZRANGE", line, 0, 5]);
+  if (first !== "OK") return 0;
+  const body = heart ? "Someone wants to share a heartbeat with you. It takes 5 seconds." : "Someone on Hold On wants to hold hands with you for 5 seconds.";
+  const told = await ask((queue as string[]).filter((x) => x !== uid), "called", 900, { title: "Someone came. It's your turn", body, url }, 60);
+  if (!told) await invite(uid, 5, "invited", 3 * 3600, { title: "A stranger is here", body, url }, 60);
+  return told;
 }

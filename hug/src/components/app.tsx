@@ -3,7 +3,7 @@
    to send things on bad connections. Lives in the layout, so it stays while you move between pages. */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { cachedTown, call, get, hourNow, isMine, locate, myId, raw, set, setRaw, sleep, uuid, type Town } from "../lib/client";
-import type { News } from "../lib/rules";
+import { waiting, type News } from "../lib/rules";
 import type { Place } from "../lib/place";
 
 type Who = { s: number; m: string } | null;
@@ -36,14 +36,17 @@ function useProvider() {
   const [world, setWorld] = useState<World | null>(null);
   const [near, setNear] = useState({ hand: false, heart: false }); // a stranger (not another device of yours) is waiting live
   const [news, setNews] = useState<News[]>([]); // what happened that this device hasn't shown yet
+  const [diary, setDiary] = useState<News[] | null>(null); // everything you did and left here, and what strangers did for you
+  const [seenAt, setSeenAt] = useState(0); // news up to here has been on the screen
   const [light, setLight] = useState<string | null>(null); // your light in tonight's sky
+  const [dark, setDark] = useState(false); // you turned it off
   const [state, setState] = useState<"ok" | "offline" | "closed" | "full">("ok");
   const [save, setSave] = useState<{ s: "" | "saving" | "slow" | "saved" | "refused"; why?: string }>({ s: "" });
   const [bell, setBell] = useState<Bell>("unsupported");
   const [link, setLink] = useState(""); // someone opened a "this device is me too" link: waiting for a yes
   const [skew, setSkew] = useState(0); // how far this device's clock is behind the server's
   const id = useRef(""), townRef = useRef<Town | null>(null), geoWait = useRef<Promise<unknown>>(Promise.resolve());
-  const flushing = useRef(false), waiting = useRef(new Map<string, (a: Answer) => void>());
+  const flushing = useRef(false), asking = useRef(new Map<string, (a: Answer) => void>());
 
   const api = useMemo(() => {
     const pulse = async () => {
@@ -56,12 +59,16 @@ function useProvider() {
       const not = async (w: Who) => !!w && !(await isMine(w.s, w.m, id.current));
       setNear({ hand: await not(d.hand), heart: await not(d.heart) });
     };
-    const mine = async () => {
+    /* what strangers did for you; all = and your whole diary */
+    const mine = async (all = false) => {
       if (!id.current) return;
-      const r = await call("/api/me", { uid: id.current, town: townRef.current?.id, h: hourNow() }, 1);
+      const off = get("dark", false), r = await call("/api/me", { uid: id.current, town: townRef.current?.id, h: off ? undefined : hourNow(), all }, all ? 2 : 1);
       const d = r?.ok ? await r.json().catch(() => null) : null;
       if (!d) return;
-      setGuess(d.you); setLight(d.light); setSkew(d.now - Date.now());
+      setGuess(d.you); setSkew(d.now - Date.now());
+      if (!off) setLight(d.light); // turned off: still remember which one was yours, the shared sky shows it a few seconds longer
+      if (d.diary) setDiary(d.diary);
+      else setDiary((was) => was && [...(d.news as News[]).filter((h) => !was.some((x) => !x.me && x.at === h.at && x.k === h.k)), ...was]);
       const seen = Number(raw("seen") ?? 0);
       setNews((was) => { const fresh = (d.news as News[]).filter((h) => h.at > seen && !was.some((x) => x.at === h.at)); return fresh.length ? [...fresh, ...was].slice(0, 20) : was; });
     };
@@ -74,7 +81,7 @@ function useProvider() {
       flushing.current = true;
       try {
         for (let fails = 0; outbox().length > 0 && document.visibilityState === "visible"; ) {
-          const next = outbox()[0], done = (a: Answer) => { waiting.current.get(next.body.holdId)?.(a); waiting.current.delete(next.body.holdId); };
+          const next = outbox()[0], done = (a: Answer) => { asking.current.get(next.body.holdId)?.(a); asking.current.delete(next.body.holdId); };
           if (Date.now() - next.at > DAY) { unqueue(next.body.holdId); done({ ok: false, status: 0, data: {} }); continue; } // a day old: let it go
           setSave((s) => (s.s === "slow" ? s : { s: "saving" }));
           const slow = setTimeout(() => setSave({ s: "slow" }), 6000);
@@ -85,6 +92,7 @@ function useProvider() {
             unqueue(next.body.holdId); // saved, or refused for good (and the server says why)
             fails = 0;
             setSave(r.ok ? { s: outbox().length ? "saving" : "saved" } : { s: "refused", why: String(data.error ?? "This hold couldn't be saved.") });
+            if (!outbox().length) await mine(true); // your diary has it now
             done({ ok: r.ok, status: r.status, data });
             continue;
           }
@@ -100,11 +108,10 @@ function useProvider() {
     /* only if your town isn't known yet: give the location lookup a moment, so strangers see your real town */
     const placed = async () => { if (!townRef.current) await Promise.race([geoWait.current, sleep(2500)]); return townRef.current; };
     /* resolves when the server has it: that can take a while, so never make anyone wait for it */
-    const send = async (url: string, body: Record<string, unknown>) => {
-      const holdId = uuid();
+    const send = async (url: string, body: Record<string, unknown>, holdId: string = uuid()) => {
       setSave({ s: "saving" });
       await placed();
-      const answer = new Promise<Answer>((ok) => waiting.current.set(holdId, ok));
+      const answer = new Promise<Answer>((ok) => asking.current.set(holdId, ok));
       set("outbox", [...outbox(), { url, body: { uid: id.current, holdId, town: townRef.current?.id, ...body }, at: Date.now() }].slice(-20));
       flush();
       return answer;
@@ -124,6 +131,7 @@ function useProvider() {
     if (cached) setTown((townRef.current = cached));
     geoWait.current = locate().then((g) => { if (typeof g === "string") setGeo(g); else { setTown((townRef.current = g)); setGeo(""); } });
 
+    setDark(get("dark", false)); setSeenAt(Number(raw("seen") ?? 0));
     // live updates: every 20-30 seconds while the page is on screen, slower when nobody touches it, never when hidden
     let touched = Date.now(), lastWorld = 0, lastMine = 0;
     const tick = () => {
@@ -131,7 +139,7 @@ function useProvider() {
       const now = Date.now(), idle = now - touched, k = idle > 3 * 60e3 ? 3 : 1;
       if (idle > 20 * 60e3) return;
       if (now - lastWorld >= 20e3 * k) { lastWorld = now; api.pulse(); }
-      if (now - lastMine >= 30e3 * k) { lastMine = now; api.mine(); }
+      if (now - lastMine >= 30e3 * k) { api.mine(!lastMine); lastMine = now; }
       api.flush();
     };
     const back = () => { touched = Date.now(); lastWorld = lastMine = 0; tick(); };
@@ -163,10 +171,29 @@ function useProvider() {
   }, [api]);
 
   return {
-    uid, town, geo, world, near, news, light, state, save, bell, link, ...api,
+    uid, town, geo, world, near, news, seenAt, diary, light, dark, state, save, bell, link, ...api,
     you: town ?? guess,
     now: () => Date.now() + skew,
-    sawNews: () => { if (news.length) setRaw("seen", String(Math.max(...news.map((h) => h.at)))); }, // it's on the screen: don't show it on the next visit
+    /* your hand (or heartbeat) that waits here for a stranger, even while it's still on its way to the server */
+    own: (k: "hold" | "beat"): News | undefined => {
+      const out = uid ? outbox() : [], back = new Set(out.flatMap((p) => (p.body.back as string[] | undefined) ?? []));
+      const going = out.find((p) => p.url === "/api/hold" && !!p.body.bpm === (k === "beat"));
+      return [...waiting(diary ?? [], k), ...(going ? [{ k, me: 1 as const, id: going.body.holdId, ms: going.body.ms as number, at: going.at, city: "", country: "" }] : [])].find((x) => !back.has(x.id!));
+    },
+    /* goes through the outbox like the hold itself, so it's never overtaken by it */
+    takeBack: (...ids: string[]) => {
+      setDiary((was) => [...ids.map((x): News => ({ k: "hold", me: 1, id: x, back: 1, city: "", country: "", at: Date.now() })), ...(was ?? [])]);
+      return api.send("/api/yours", { back: ids });
+    },
+    /* stand in line for a live hold: you're told the moment someone comes */
+    stand: async (heart: boolean, on: boolean) => {
+      const r = await call("/api/live", { uid, kind: heart ? "heart" : "hand", line: on, town: townRef.current?.id });
+      if (r?.ok) setDiary((was) => [{ k: "live", me: 1, line: on ? 1 : 0, ...(heart && { heart: 1 as const }), city: "", country: "", at: Date.now() + skew }, ...(was ?? [])]);
+      return !!r?.ok;
+    },
+    /* your light in the night sky, on or off */
+    dim: async (off: boolean) => { set("dark", off); setDark(off); if (off) await call("/api/sky", { uid, off }); else await api.mine(); },
+    sawNews: () => { if (news.length) { const at = Math.max(...news.map((h) => h.at)); setRaw("seen", String(at)); setSeenAt(at); } }, // it's on the screen: don't show it on the next visit
     clearNews: () => setNews([]),
     clearSave: () => setSave({ s: "" }),
     askBell: async () => {
@@ -175,7 +202,7 @@ function useProvider() {
       if (p === "granted") await subscribe(uid).catch(() => {});
     },
     answerLink: (yes: boolean) => {
-      if (yes) { setRaw("uid", link); setUid((id.current = link)); api.mine(); }
+      if (yes) { setRaw("uid", link); setUid((id.current = link)); setDiary(null); api.mine(true); }
       setLink("");
     },
   };

@@ -1,15 +1,17 @@
 "use client";
 /* Heartbeat Handshake. First your own pulse: a fingertip on the back camera, or tapping along with it. Then a stranger who
-   is here right now: hold on together for 5 seconds and feel each other's heart. Nobody here → a heartbeat somebody left. */
+   is here right now: hold on together for 5 seconds and feel each other's heart. Nobody here → stand in line, or feel a
+   heartbeat somebody left. While yours is waiting and nobody else's is here, there's nothing to do again. */
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../components/app";
 import { useHeart, wakeSound } from "../../components/beat";
-import { find, matched, Saving, Share, Tell } from "../../components/holds";
-import { Together } from "../../components/together";
+import { inPlace, placeOf, usePlace } from "../../components/fur";
+import { find, matched, Saving, SendOwn, Share, Tell } from "../../components/holds";
+import { Together, useLine } from "../../components/together";
 import { Btn, Header, holdable, Label, Ring, Someone, useHold, type Grip } from "../../components/ui";
-import { buzz, get, inWhere, secs, set, where } from "../../lib/client";
+import { ago, buzz, get, inWhere, many, secs, set, uuid, where } from "../../lib/client";
 import { covered, measure, tapped, type Sample } from "../../lib/pulse";
-import { MAX_MS, type Echo } from "../../lib/rules";
+import { MAX_MS, type Echo, type News } from "../../lib/rules";
 import { HEART } from "../../lib/shapes";
 import type { Place } from "../../lib/place";
 
@@ -22,8 +24,9 @@ export default function Heart() {
   const [desk, setDesk] = useState(false); // a computer: no camera to rest a finger on
   useEffect(() => setDesk(!matchMedia("(pointer: coarse)").matches), []);
   // measured in the last 10 minutes: no need to do it again
-  useEffect(() => { const h = get<{ bpm: number; at: number } | null>("heart", null); if (h && Date.now() - h.at < 600e3) { setBpm(h.bpm); setStep("live"); } }, []);
-  const got = (b: number) => { set("heart", { bpm: b, at: Date.now() }); setBpm(b); setStep("live"); buzz([80, 60, 80]); };
+  useEffect(() => { const h = get<{ bpm: number; at: number } | null>("heart", null); if (h && Date.now() - h.at < 600e3) { setBpm(h.bpm); setStep(next()); } }, []);
+  const next = (): Step => (location.hash.startsWith("#h=") ? "left" : "live"); // left: somebody sent you a link to their heartbeat
+  const got = (b: number) => { set("heart", { bpm: b, at: Date.now() }); setBpm(b); setStep(next()); buzz([80, 60, 80]); };
   const again = () => { set("heart", null); setBpm(0); setWhy(""); setStep("ask"); };
 
   if (step === "camera") return <Camera got={got} give={(w) => { setWhy(w); setStep("tap"); }} />;
@@ -146,26 +149,27 @@ function Tapping({ got, why, camera }: { got: (bpm: number) => void; why: string
   );
 }
 
-const Felt = ({ at, bpm }: { at: Place; bpm?: number }) => <Share card={{ kind: "heart", line: "I felt a heartbeat in", tape: where(at), small: `${bpm} beats a minute.` }} text={`I felt a stranger's heartbeat ${inWhere(at)}. #HangInTherePunch`} />;
+const Felt = ({ at, bpm, place }: { at: Place; bpm?: number; place: string }) => <Share card={{ kind: "heart", ground: placeOf(place), line: "I felt a heartbeat in", tape: where(at), small: `${bpm} beats a minute.` }} text={`I felt a stranger's heartbeat ${inWhere(at)}. #HangInTherePunch`} />;
 
 /* --- somebody else's --- */
 function Live({ bpm, left, again }: { bpm: number; left: () => void; again: () => void }) {
+  const line = useLine(true);
   return (
     <Together kind="heart" say={{ bpm }} keep="hearts">
-      {({ phase, lost, them, bpm: theirs, holding, theyHold, slow, ms, grip, again: next }) => {
+      {({ phase, lost, called, match, them, bpm: theirs, holding, theyHold, slow, ms, grip, again: next }) => {
         const both = holding && theyHold, beat = phase === "paired" ? theirs : phase === "done" ? them?.bpm ?? 0 : bpm;
         return (
           <main className="stage">
             <Header />
-            <Label turn={phase === "paired" ? `p${holding}${both}` : `${phase}${lost}`}>
+            <Label turn={phase === "paired" ? `p${holding}${both}` : `${phase}${lost}${!!called}${phase === "alone" && !!line.since}`}>
               {phase === "waiting" ? (
-                <><p className="say">This is your heart, at {bpm} beats a minute.</p><p className="more">{lost ? "They had to go. Looking for someone else who wants to feel it." : "Looking for someone who's here right now and wants to feel it."}</p></>
+                <><p className="say">This is your heart, at {bpm} beats a minute.</p><p className="more">{lost ? "They had to go. Looking for someone else who wants to feel it." : called ? `We've told ${many(called, "person", "people")} in line. Give them a moment to get here.` : "Looking for someone who's here right now and wants to feel it."}</p></>
               ) : phase === "done" && them ? (
                 <><p className="say">You felt the heartbeat of <Someone at={them} /></p><p className="more">{them.bpm} beats a minute. They felt yours: {bpm}.</p></>
               ) : phase === "gone" ? (
                 <><p className="say">The stranger had to go.</p><p className="more">Someone else may be here, and others left their heartbeat for you.</p></>
               ) : phase === "alone" ? (
-                <><p className="say">No one came this time.</p><p className="more">But strangers have left their heartbeats here, and you can leave yours.</p></>
+                <><p className="say">{line.say}</p><p className="more">{line.more}</p></>
               ) : both ? (
                 <><p className="time" aria-hidden>{secs(ms)}<small>seconds</small></p><p className="more">That's their heart you're feeling. Don't let go.</p></>
               ) : holding ? (
@@ -177,8 +181,9 @@ function Live({ bpm, left, again }: { bpm: number; left: () => void; again: () =
             <Heartpad bpm={beat} feel={both} ms={phase === "done" ? MAX_MS : ms} grip={{ ...grip, press: (x, y) => { wakeSound(); grip.press(x, y); } }} label="Press and hold to share your heartbeat for 5 seconds" disabled={phase !== "paired"} />
             <div className="tray">
               {phase === "waiting" ? <div className="row"><Btn onClick={left}>Feel one somebody left</Btn><Btn quiet onClick={again}>Measure again</Btn></div>
-                : phase === "done" && them ? <div className="row"><Felt at={them} bpm={them.bpm} /><Btn quiet onClick={next}>Another heart</Btn></div>
-                : phase === "gone" || phase === "alone" ? <div className="row"><Btn onClick={left}>Feel one somebody left</Btn><Btn quiet onClick={next}>Look again</Btn></div>
+                : phase === "done" && them ? <div className="row"><Felt at={them} bpm={them.bpm} place={match} /><Btn quiet onClick={next}>Another heart</Btn></div>
+                : phase === "alone" ? <div className="row">{line.button}<Btn quiet onClick={left}>Feel one somebody left</Btn><Btn quiet onClick={next}>Look again</Btn></div>
+                : phase === "gone" ? <div className="row"><Btn onClick={left}>Feel one somebody left</Btn><Btn quiet onClick={next}>Look again</Btn></div>
                 : null}
             </div>
           </main>
@@ -192,31 +197,41 @@ function Live({ bpm, left, again }: { bpm: number; left: () => void; again: () =
 function Left({ bpm, live }: { bpm: number; live: () => void }) {
   const app = useApp();
   const [echo, setEcho] = useState<Echo | null | undefined>();
-  const [done, setDone] = useState(false);
+  const [done, setDone] = useState<{ id: string; had?: News } | null>(null);
   const [early, setEarly] = useState(0);
-  const look = () => find(app.uid, "beats").then((e) => setEcho(e ?? null));
+  const [back, setBack] = useState(false);
+  const look = () => find(app.uid, "beats").then((e) => setEcho((was) => (e === undefined ? was : e)));
   useEffect(() => { if (app.uid) look(); }, [app.uid]); // eslint-disable-line react-hooks/exhaustive-deps
+  const own = app.own("beat"), rest = !echo && !!own; // rest: yours is waiting, and nobody else's is here
   const hold = useHold({
-    need: MAX_MS, ready: echo !== undefined && !done,
-    start: () => { setEarly(0); wakeSound(); app.clearSave(); },
+    need: MAX_MS, ready: !done && (!!echo || (echo === null && !rest && !!app.diary)),
+    start: () => { setEarly(0); setBack(false); wakeSound(); app.clearSave(); },
     early: setEarly,
-    done: (ms) => { setDone(true); if (echo) set("matched", [echo.id, ...matched()].slice(0, 80)); app.send("/api/hold", { ms, bpm, echoId: echo?.id }); },
+    done: (ms) => { const id = uuid(); setDone({ id, had: own }); if (echo) set("matched", [echo.id, ...matched()].slice(0, 80)); app.send("/api/hold", { ms, bpm, echoId: echo?.id }, id); },
   });
-  const next = () => { setDone(false); setEcho(undefined); hold.reset(); app.clearSave(); look(); };
+  // nobody's heartbeat is here: look again now and then, so one appears by itself
+  useEffect(() => { if (echo || done || hold.on) return; const t = setInterval(() => { if (document.visibilityState === "visible") look(); }, 12000); return () => clearInterval(t); }, [echo, done, hold.on]); // eslint-disable-line react-hooks/exhaustive-deps
+  const next = () => { setDone(null); setEcho(undefined); hold.reset(); app.clearSave(); look(); };
+  const takeBack = (id: string) => { setDone(null); setEcho(null); setEarly(0); hold.reset(); setBack(true); app.takeBack(id); };
+  const mine = done && !echo ? { id: done.id, bpm, at: 0 } : rest && !hold.on && !early ? own : undefined;
+  usePlace(done?.id ?? echo?.id ?? own?.id);
   return (
     <main className="stage">
       <Header />
-      <Label turn={hold.on ? "on" : done ? "done" : early ? "early" : echo?.id ?? String(echo)}>
+      <Label turn={hold.on ? "on" : done ? "done" : early ? "early" : echo ? echo.id : rest ? "rest" : `${echo}${back}`}>
         {hold.on ? <><p className="time" aria-hidden>{secs(hold.ms)}<small>seconds</small></p><p className="more">{echo ? "That's their heart. Don't let go." : "Leaving your heartbeat here."}</p></>
-          : done ? <><p className="say">{echo ? <>You felt the heartbeat of <Someone at={echo} /></> : "Your heartbeat is waiting here."}</p><p className="more">{echo ? "Yours is here now, for the next stranger." : "The next stranger will feel it."} <Saving /></p></>
+          : done ? <><p className="say">{echo ? <>You felt the heartbeat of <Someone at={echo} /></> : "Your heartbeat is waiting here."}</p><p className="more">{!echo ? `You left it ${inPlace(done.id)}. The next stranger will feel it.` : done.had ? `Yours is still waiting ${inPlace(done.had.id!)}.` : `Now yours waits ${inPlace(done.id)}, for someone else.`} <Saving /></p></>
           : early ? <><p className="say">You let go at {secs(early)}.</p><p className="more">A heartbeat needs all 5 seconds. Start again from the beginning.</p></>
-          : echo ? <><p className="say"><Someone big at={echo} /> left their heartbeat.</p><p className="more">{echo.bpm} beats a minute. Press and hold to feel it for 5 seconds.</p></>
-          : echo === null ? <><p className="say">No heartbeats are waiting right now.</p><p className="more">Press and hold for 5 seconds to leave yours for the next stranger.</p></>
+          : echo ? <><p className="say"><Someone big at={echo} /> left their heartbeat {inPlace(echo.id)}.</p><p className="more">{echo.bpm} beats a minute. Press and hold to feel it for 5 seconds.</p></>
+          : rest ? <><p className="say">Your heartbeat is still waiting here.</p><p className="more">You left it {ago(app.now() - own!.at)}, {inPlace(own!.id!)}. No need to leave it again: the next stranger will feel it.</p></>
+          : echo === null && app.diary ? <><p className="say">{back ? "You took your heartbeat back." : "No heartbeats are waiting right now."}</p><p className="more">Press and hold for 5 seconds to leave yours for the next stranger.</p></>
           : <p className="say">Listening for a heart</p>}
       </Label>
-      <Heartpad bpm={echo?.bpm ?? bpm} feel={hold.on} ms={hold.ms} grip={hold.grip} disabled={done} label="Press and hold for 5 seconds to feel their heartbeat" />
+      <Heartpad bpm={echo?.bpm ?? own?.bpm ?? bpm} feel={hold.on} ms={mine ? MAX_MS : hold.ms} grip={hold.grip} disabled={!!done || rest} label={echo ? "Press and hold for 5 seconds to feel their heartbeat" : "Press and hold for 5 seconds to leave your heartbeat"} />
       <div className="tray">
-        {done ? <><Tell /><div className="row">{echo ? <Felt at={echo} bpm={echo.bpm} /> : <Btn onClick={live}>Find someone live</Btn>}<Btn quiet onClick={next}>Another heart</Btn></div></> : !hold.on && <div className="row"><Btn quiet onClick={live}>Find someone live</Btn></div>}
+        {mine ? <><Tell /><div className="row"><SendOwn id={mine.id!} ms={MAX_MS} bpm={mine.bpm ?? bpm} /><Btn quiet onClick={() => takeBack(mine.id!)}>Take it back</Btn><Btn quiet onClick={live}>Find someone live</Btn></div></>
+          : done && echo ? <><Tell /><div className="row"><Felt at={echo} bpm={echo.bpm} place={echo.id} /><Btn quiet onClick={next}>Another heart</Btn></div></>
+          : !hold.on && <div className="row"><Btn quiet onClick={live}>Find someone live</Btn></div>}
       </div>
     </main>
   );
