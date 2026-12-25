@@ -1,7 +1,7 @@
 "use client";
 /* Yours: what of yours is waiting for a stranger right now, in all five ways (and how to take each of them back), and
    everything that has happened: who held on with you, and whom you held on with. */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useApp } from "../../components/app";
 import { inPlace } from "../../components/fur";
@@ -24,9 +24,11 @@ export default function Yours() {
   }, [uid]);
 
   const now = app.now();
-  const back = (...ids: string[]) => { setGone((g) => [...g, ...ids]); app.takeBack(...ids); };
+  const top = useRef<HTMLHeadingElement>(null); // the button you pressed is gone afterwards: the keyboard carries on from here
+  const back = (...ids: string[]) => { setGone((g) => [...g, ...ids]); app.takeBack(...ids); top.current?.focus({ preventScroll: true }); };
+  const found = new Set((diary ?? []).map((x) => (x.me ? "" : x.id))); // a stranger has come for these since
   // the pools know best; until they answer (or when they can't), the diary does
-  const left_ = (holds?.filter((h) => h.waits) ?? [...waiting(diary ?? [], "hold"), ...waiting(diary ?? [], "beat")]).filter((h) => !gone.includes(h.id!));
+  const left_ = (holds?.filter((h) => h.waits && !found.has(h.id)) ?? [...waiting(diary ?? [], "hold"), ...waiting(diary ?? [], "beat")]).filter((h) => !gone.includes(h.id!));
   const extra = (["hold", "beat"] as const).map((k) => app.own(k)).filter((h): h is News => !!h && !gone.includes(h.id!) && !left_.some((x) => x.id === h.id)); // still on its way to the server
   const all = [...extra, ...left_], hands = all.filter((h) => h.k === "hold");
   const lines = ([false, true] as const).map((heart) => ({ heart, at: inLine(diary ?? [], heart, now) })).filter((l) => l.at);
@@ -38,7 +40,7 @@ export default function Yours() {
       <Header />
       <Label className="tall">
         <h1>Yours</h1>
-        <h2>Waiting for a stranger</h2>
+        <h2 ref={top} tabIndex={-1}>Waiting for a stranger</h2>
         {!diary && !holds ? <p>Looking for what you left here</p> : !any && <p>Nothing of yours is waiting right now. <Link href="/">Leave your hand</Link> for someone.</p>}
         {any && <ul className="mine">
           {all.map((h) => (

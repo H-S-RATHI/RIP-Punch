@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Fur, type Mark } from "../lib/fur";
 import { groundOf, HOME, WHERE, type Ground, type World } from "../lib/worlds";
-import { get, set } from "../lib/client";
+import { get, set, uuid } from "../lib/client";
 
 let fur: Fur | null = null;
 const ready = new Set<() => void>();
@@ -16,7 +16,16 @@ const html = () => document.documentElement;
 /* the place a hand waits in follows from its id, so it's the same for everybody. Only fur: if you asked for one look
    (About page), or when this browser can't draw the others. */
 export const placeOf = (key: string): Ground => (get("still", false) || html().dataset.nofur !== undefined ? HOME : groundOf(key));
+export const seen = () => get<World[]>("places", []); // the latest last
 export const inPlace = (key: string) => WHERE[placeOf(key).world]; // "in the snow"
+/* an id for your own hand, in a place you haven't seen lately: the ground changes under it every time. Ask for it when the
+   hold starts, so that place is ready when it ends. */
+export function elsewhere() {
+  const late = seen().slice(-4); let id = uuid();
+  for (let i = 0; i < 40 && late.includes(placeOf(id).world); i++) id = uuid();
+  fur?.prepare(placeOf(id).world);
+  return id;
+}
 /* the bar at the top of the phone takes the place's colour too */
 export const tint = () => { const bar = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'); if (bar) bar.content = getComputedStyle(html()).getPropertyValue("--fur").trim(); };
 function look(w: World) { if (w === "fur") delete html().dataset.world; else html().dataset.world = w; tint(); }
@@ -24,12 +33,11 @@ function look(w: World) { if (w === "fur") delete html().dataset.world; else htm
 export function usePlace(key: string | null | undefined) {
   useEffect(() => {
     if (!key) return;
-    const to = placeOf(key), r = document.querySelector(".pad")?.getBoundingClientRect(), slow = !!fur && !fur.calm && !!r;
+    const to = placeOf(key), r = document.querySelector(".pad")?.getBoundingClientRect(), labels = () => look(to.world);
     if (to.world === here.world && to.seed === here.seed) return;
-    here = to;
-    if (r) fur?.go(to, r.left + scrollX + r.width / 2, r.top + scrollY + r.height / 2); else fur?.go(to);
-    const t = setTimeout(() => look(to.world), slow ? 260 : 0);
-    return () => { clearTimeout(t); look(here.world); };
+    here = to; set("places", [...seen().filter((w) => w !== to.world), to.world]);
+    if (fur) fur.go(to, r && r.left + scrollX + r.width / 2, r && r.top + scrollY + r.height / 2, labels); else labels();
+    return () => look(here.world);
   }, [key]);
 }
 
@@ -39,14 +47,16 @@ export function FurCanvas() {
   useEffect(() => {
     const el = ref.current!, calm = matchMedia("(prefers-reduced-motion: reduce)");
     const was = get<{ t: number; at: number } | null>("fur", null); // how much fur this phone could draw smoothly, tried again every week
-    const f = new Fur(el, { tier: was && Date.now() - was.at < 7 * 86400e3 ? was.t : 0, onTier: (t) => set("fur", { t, at: Date.now() }) });
-    if (!f.ok) { html().dataset.nofur = ""; here = HOME; look("fur"); return; } // no WebGL2 here: a picture of the fur instead
+    const none = () => { html().dataset.nofur = ""; here = HOME; look("fur"); }; // this browser can't draw it: a picture of the fur instead
+    const first = (html().dataset.world as World | undefined) ?? "fur"; // FIRST_PLACE picked it before the page was painted
+    const f = new Fur(el, { first, tier: was && Date.now() - was.at < 7 * 86400e3 ? was.t : 0, onTier: (t) => set("fur", { t, at: Date.now() }), ready: () => setOn(true), fail: () => { fur = null; none(); setOn(false); } });
+    if (!f.ok) return none();
     fur = f;
     f.calm = calm.matches;
-    here = { world: (html().dataset.world as World | undefined) ?? "fur", seed: Math.random() }; // FIRST_PLACE picked it before the page was painted
+    here = { world: first, seed: Math.random() };
     f.go(here); look(here.world);
     const size = () => f.resize(el.clientWidth, el.clientHeight);
-    size(); setOn(true); ready.forEach((r) => r());
+    size(); ready.forEach((r) => r());
     const ro = new ResizeObserver(size); ro.observe(el);
     // you can stroke it anywhere
     let px = 0, py = 0;
@@ -55,13 +65,13 @@ export function FurCanvas() {
       if ((e.pointerType === "mouse" || e.buttons) && Math.abs(dx) + Math.abs(dy) > 1 && Math.abs(dx) + Math.abs(dy) < 160) f.stroke(e.clientX + scrollX, e.clientY + scrollY, dx, dy);
     };
     const down = (e: PointerEvent) => { px = e.clientX; py = e.clientY; };
-    const seen = () => (document.hidden ? f.sleep() : f.wake());
+    const shown = () => (document.hidden ? f.sleep() : f.wake());
     const mode = () => { f.calm = calm.matches; f.wake(); };
     addEventListener("pointermove", move, { passive: true }); addEventListener("pointerdown", down, { passive: true });
-    document.addEventListener("visibilitychange", seen); calm.addEventListener?.("change", mode);
+    document.addEventListener("visibilitychange", shown); calm.addEventListener?.("change", mode);
     return () => {
       ro.disconnect(); removeEventListener("pointermove", move); removeEventListener("pointerdown", down);
-      document.removeEventListener("visibilitychange", seen); calm.removeEventListener?.("change", mode);
+      document.removeEventListener("visibilitychange", shown); calm.removeEventListener?.("change", mode);
       fur = null; f.sleep();
     };
   }, []);

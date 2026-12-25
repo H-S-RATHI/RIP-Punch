@@ -2,7 +2,7 @@
 /* Small pieces several pages use around a hold. */
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "./app";
-import { inPlace, placeOf } from "./fur";
+import { inPlace, placeOf, seen } from "./fur";
 import { Btn } from "./ui";
 import { shareCard, type Card } from "../lib/card";
 import { call, get, isMine, secs, set, sleep } from "../lib/client";
@@ -27,7 +27,8 @@ export async function find(uid: string, kind: "pool" | "beats"): Promise<Echo | 
   if (!list) return undefined;
   const done = new Set(matched()), free: Echo[] = [];
   for (const e of list) if (!done.has(e.id) && !(await isMine(e.id, e.m, uid)) && free.push(e) === 8) break;
-  const first = free.filter((e) => e.free), from = first.length ? first : free;
+  const first = free.filter((e) => e.free), all = first.length ? first : free, late = seen().slice(-5);
+  const fresh = all.filter((e) => !late.includes(placeOf(e.id).world)), from = fresh.length ? fresh : all; // rather somewhere you haven't been lately
   return from[Math.floor(Math.random() * from.length)] ?? null;
 }
 
@@ -46,13 +47,13 @@ export function Tell() {
   return <p className="strip note">{bell === "granted" ? "You'll get a notification when someone holds on with you." : bell === "denied" ? "Notifications are off in your browser's settings." : /iPhone|iPad/.test(navigator.userAgent) ? "On iPhone: Share, then Add to Home Screen. Open Hold On from there to get notifications." : "We'll show you here when someone holds on with you."}</p>;
 }
 
-/* Share: a picture made on this device, handed to the phone's own share sheet. Drawn as soon as there's something to
-   share, so the sheet opens the moment you tap. On computers the picture is saved and the words are copied.
+/* Share: a picture made on this device, handed to the phone's own share sheet. Drawn as soon as there's something to share
+   and the ground has settled, so the sheet opens the moment you tap. On computers the picture is saved and the words are copied.
    path = the page it opens for whoever gets it, for example your own waiting hand. */
 export function Share({ card, text, path = "", children = "Share" }: { card: Card; text: string; path?: string; children?: string }) {
   const made = useRef<Promise<File | null>>(null), [said, setSaid] = useState("");
   const key = JSON.stringify(card);
-  useEffect(() => { const t = setTimeout(() => { made.current = shareCard(JSON.parse(key)); }, 500); return () => clearTimeout(t); }, [key]);
+  useEffect(() => { made.current = null; const t = setTimeout(() => { made.current ??= shareCard(JSON.parse(key)); }, 1900); return () => clearTimeout(t); }, [key]);
   const go = async () => {
     const file = await (made.current ??= shareCard(card)), url = location.origin + path, all = `${text} ${url}`;
     try {

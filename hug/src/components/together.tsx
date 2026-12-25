@@ -3,7 +3,7 @@
    Shared by Two Strangers (hands) and the Heartbeat Handshake (hearts); each page draws it its own way. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useApp } from "./app";
-import { theFur, usePlace } from "./fur";
+import { elsewhere, theFur, usePlace } from "./fur";
 import { Btn, type Grip } from "./ui";
 import { buzz, call, get, lasted, set, sleep, uuid } from "../lib/client";
 import { inLine, MAX_MS } from "../lib/rules";
@@ -27,7 +27,8 @@ export function Together({ kind, say, keep, onDone, children }: { kind: "hand" |
   const [lost, setLost] = useState(false);
   const [called, setCalled] = useState(0);
   const [match, setMatch] = useState(""); // both of you are in the same place: it follows from the match
-  const [mine] = useState(uuid);
+  const [mine, setMine] = useState(""); // while you wait: somewhere new every visit
+  useEffect(() => setMine(elsewhere()), []);
   usePlace(match || mine);
   const [phase, setPhase] = useState<Phase>("waiting");
   const [them, setThem] = useState<Them | null>(null);
@@ -121,11 +122,11 @@ export function Together({ kind, say, keep, onDone, children }: { kind: "hand" |
 export function useLine(heart: boolean) {
   const { diary, now, bell, askBell, stand } = useApp(), [busy, setBusy] = useState(false);
   const since = inLine(diary ?? [], heart, now()), what = heart ? "to share a heartbeat" : "to hold hands";
-  const go = async (on: boolean) => { setBusy(true); if (on && bell === "default") await askBell(); await stand(heart, on); setBusy(false); };
+  const go = async (on: boolean) => { setBusy(on); if (on && bell === "default") await askBell(); await stand(heart, on); setBusy(false); };
   return {
     since,
     say: since ? "You're in line." : "No one came this time.",
-    more: !since ? "Stand in line, and we'll tell you the moment someone comes. No need to keep looking."
+    more: busy ? "Getting you in line. On a slow connection this can take a moment." : !since ? "Stand in line, and we'll tell you the moment someone comes. No need to keep looking."
       : bell === "granted" ? `You've been in line for ${lasted(now() - since)}. You'll get a notification the moment someone comes ${what}. You can close Hold On.`
       : `Notifications are off, so keep Hold On open: ${heart ? "Heart" : "Live"} gets a red knot the moment someone comes ${what}.`,
     button: <Btn quiet={!!since} disabled={busy} onClick={() => go(!since)}>{since ? "Leave the line" : "Stand in line"}</Btn>,

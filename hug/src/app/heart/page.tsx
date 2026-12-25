@@ -5,11 +5,11 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../../components/app";
 import { useHeart, wakeSound } from "../../components/beat";
-import { inPlace, placeOf, usePlace } from "../../components/fur";
+import { elsewhere, inPlace, placeOf, usePlace } from "../../components/fur";
 import { find, matched, Saving, SendOwn, Share, Tell } from "../../components/holds";
 import { Together, useLine } from "../../components/together";
 import { Btn, Header, holdable, Label, Ring, Someone, useHold, type Grip } from "../../components/ui";
-import { ago, buzz, get, inWhere, many, secs, set, uuid, where } from "../../lib/client";
+import { ago, buzz, get, inWhere, many, secs, set, where } from "../../lib/client";
 import { covered, measure, tapped, type Sample } from "../../lib/pulse";
 import { MAX_MS, type Echo, type News } from "../../lib/rules";
 import { HEART } from "../../lib/shapes";
@@ -200,21 +200,23 @@ function Left({ bpm, live }: { bpm: number; live: () => void }) {
   const [done, setDone] = useState<{ id: string; had?: News } | null>(null);
   const [early, setEarly] = useState(0);
   const [back, setBack] = useState(false);
-  const look = () => find(app.uid, "beats").then((e) => setEcho((was) => (e === undefined ? was : e)));
+  const look = () => find(app.uid, "beats").then((e) => { if (!hold.grip.held()) setEcho((was) => (e === undefined ? was : e)); });
   useEffect(() => { if (app.uid) look(); }, [app.uid]); // eslint-disable-line react-hooks/exhaustive-deps
   const own = app.own("beat"), rest = !echo && !!own; // rest: yours is waiting, and nobody else's is here
+  const mineId = useRef("");
   const hold = useHold({
     need: MAX_MS, ready: !done && (!!echo || (echo === null && !rest && !!app.diary)),
-    start: () => { setEarly(0); setBack(false); wakeSound(); app.clearSave(); },
+    start: () => { mineId.current = elsewhere(); setEarly(0); setBack(false); wakeSound(); app.clearSave(); },
     early: setEarly,
-    done: (ms) => { const id = uuid(); setDone({ id, had: own }); if (echo) set("matched", [echo.id, ...matched()].slice(0, 80)); app.send("/api/hold", { ms, bpm, echoId: echo?.id }, id); },
+    done: (ms) => { const id = mineId.current; setDone({ id, had: own }); if (echo) set("matched", [echo.id, ...matched()].slice(0, 80)); app.send("/api/hold", { ms, bpm, echoId: echo?.id }, id); },
   });
   // nobody's heartbeat is here: look again now and then, so one appears by itself
   useEffect(() => { if (echo || done || hold.on) return; const t = setInterval(() => { if (document.visibilityState === "visible") look(); }, 12000); return () => clearInterval(t); }, [echo, done, hold.on]); // eslint-disable-line react-hooks/exhaustive-deps
   const next = () => { setDone(null); setEcho(undefined); hold.reset(); app.clearSave(); look(); };
-  const takeBack = (id: string) => { setDone(null); setEcho(null); setEarly(0); hold.reset(); setBack(true); app.takeBack(id); };
+  const takeBack = (id: string) => { setDone(null); setEcho(null); setEarly(0); hold.reset(); setBack(true); app.takeBack(id); document.querySelector<HTMLElement>(".press")?.focus({ preventScroll: true }); };
   const mine = done && !echo ? { id: done.id, bpm, at: 0 } : rest && !hold.on && !early ? own : undefined;
   usePlace(done?.id ?? echo?.id ?? own?.id);
+  const meet = <Btn quiet={!app.near.heart} onClick={live}>{app.near.heart ? "Someone is here right now" : "Find someone live"}</Btn>;
   return (
     <main className="stage">
       <Header />
@@ -229,9 +231,9 @@ function Left({ bpm, live }: { bpm: number; live: () => void }) {
       </Label>
       <Heartpad bpm={echo?.bpm ?? own?.bpm ?? bpm} feel={hold.on} ms={mine ? MAX_MS : hold.ms} grip={hold.grip} disabled={!!done || rest} label={echo ? "Press and hold for 5 seconds to feel their heartbeat" : "Press and hold for 5 seconds to leave your heartbeat"} />
       <div className="tray">
-        {mine ? <><Tell /><div className="row"><SendOwn id={mine.id!} ms={MAX_MS} bpm={mine.bpm ?? bpm} /><Btn quiet onClick={() => takeBack(mine.id!)}>Take it back</Btn><Btn quiet onClick={live}>Find someone live</Btn></div></>
+        {mine ? <><Tell /><div className="row"><SendOwn id={mine.id!} ms={MAX_MS} bpm={mine.bpm ?? bpm} /><Btn quiet onClick={() => takeBack(mine.id!)}>Take it back</Btn>{meet}</div></>
           : done && echo ? <><Tell /><div className="row"><Felt at={echo} bpm={echo.bpm} place={echo.id} /><Btn quiet onClick={next}>Another heart</Btn></div></>
-          : !hold.on && <div className="row"><Btn quiet onClick={live}>Find someone live</Btn></div>}
+          : !hold.on && <div className="row">{meet}</div>}
       </div>
     </main>
   );

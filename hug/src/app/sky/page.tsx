@@ -100,7 +100,8 @@ export default function Sky() {
   const at = new Map(stars.map((s) => [s.id, s]));
   const threads = [...(data?.threads ?? []), ...(me ? sent.map((s) => [me.id, s.to, s.at] as [string, string, number]) : [])]
     .filter((t, i, all) => t[0] && at.has(t[0]) && at.has(t[1]) && all.findIndex((x) => x[0] === t[0] && x[1] === t[1]) === i);
-  const others = stars.filter((s) => s.awake && !s.me).length, awake = data ? Math.max(0, data.awake - (me ? 1 : 0), others) : 0;
+  const counted = data?.lights.some((x) => x.l[0] === app.light && data.now - x.seen < AWAKE_MS); // you're one of them, even just after you turned your light off
+  const others = stars.filter((s) => s.awake && !s.me).length, awake = data ? Math.max(0, data.awake - (counted ? 1 : 0), others) : 0;
   const now = app.now();
   return (
     <main className="stage">
@@ -139,7 +140,7 @@ export default function Sky() {
         {them && !hold.on ? <div className="row">{them.me && <Btn onClick={() => { setSel(""); app.dim(true); }}>Turn my light off</Btn>}<Btn quiet onClick={() => { setSel(""); setJust(""); }}>Back to the sky</Btn></div>
           : night && app.dark && !hold.on ? <div className="row"><Btn onClick={() => app.dim(false)}>Turn my light on</Btn></div>
           : night && awake > 0 && w > 0 && !hold.on ? <div className="row"><Share card={{ kind: "sky", ground: placeOf(today), line: `${many(awake, "person is", "people are")} awake with me right now.`, small: clockAt(-new Date().getTimezoneOffset(), Date.now()), lights: stars.map((s) => ({ x: s.x / w, y: 0.44 + (s.y / h) * 0.46, big: s.me })) }} text={`It's ${clockAt(-new Date().getTimezoneOffset(), Date.now())} and ${many(awake, "stranger is", "strangers are")} awake with me right now. #HangInTherePunch`} /></div> : null}
-        <p className="note helpline">Having a hard night? <a href="https://findahelpline.com" target="_blank" rel="noreferrer">Talk to someone, free</a></p>
+        <p className="strip note">Having a hard night? <a href="https://findahelpline.com" target="_blank" rel="noreferrer">Talk to someone, free</a></p>
       </div>
     </main>
   );

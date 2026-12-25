@@ -4,7 +4,7 @@
    of something you'd find there. The colours are named after what they are on the plush:
    satin = the label, ink + soft = words on it, felt + thread = the ribbon and words on it, tape + name = a town's name,
    key + low = the two kinds of button, done + todo = the ring, mark = the name Hold On on the bare ground. */
-:root {
+:root, [data-world="fur"] {
   --ink: #2a1208; --soft: #6b4430; --satin: #faf5ec; --sheen: rgb(255 255 255 / .8); --edge: #e6d9c4; --sew: #c4571f;
   --tape: #fffdf8; --name: #a51d2b; --felt: #33160a; --thread: #fff0d8; --chalk: #ffedd2; --shade: 40 10 0;
   --fur: #8f3611; --key: var(--felt); --key-ink: var(--thread); --low: var(--edge); --low-ink: var(--ink); --done: var(--thread); --todo: var(--chalk); --mark: var(--thread);
@@ -29,17 +29,17 @@
 /* a letter that came out of a bottle */
 [data-world="sand"] {
   --ink: #3b2414; --soft: #6b482c; --satin: #f9ebca; --edge: #dcbf8e; --sew: #0d6a72; --tape: #0d5a62; --name: #fff4da; --felt: #0c4a52; --thread: #fff4da; --shade: 82 42 20;
-  --fur: #e2b07b; --key: #0d6a72; --key-ink: #fff7e4; --low: #ecd3a4; --low-ink: #3b2414; --done: #0c4a52; --todo: #8a5836; --mark: #5b3119; --card: 1px; --patch: 22px 19px 24px 18px;
+  --fur: #e2b07b; --key: #0d6a72; --key-ink: #fff7e4; --low: #ecd3a4; --low-ink: #3b2414; --done: #0c4a52; --todo: #8a5836; --mark: #5b3119; --here: #ffc46b; --card: 1px; --patch: 22px 19px 24px 18px;
 }
 /* the plate beside a very old painting */
 [data-world="cave"] {
   --ink: #f5e8d4; --soft: #cbb395; --satin: #1c1510; --edge: #6f553b; --sew: #e2683a; --tape: #a32f16; --name: #fff1de; --felt: #1c1510; --thread: #f8e8d0; --shade: 18 7 2;
-  --fur: #7d5029; --key: #e2683a; --key-ink: #1a0d06; --low: #3b2c20; --low-ink: #f5e8d4; --done: #7c1d0c; --todo: #2a120a; --mark: #f8e8d0; --card: 3px; --patch: 3px;
+  --fur: #7d5029; --key: #e2683a; --key-ink: #1a0d06; --low: #3b2c20; --low-ink: #f5e8d4; --done: #fff1dc; --todo: #2a120a; --mark: #f8e8d0; --card: 3px; --patch: 3px;
 }
 /* a lacquered lid with a line of gold */
 [data-world="petals"] {
   --ink: #fff0dd; --soft: #e8c3b2; --satin: #4b0f1b; --edge: #c99b4c; --sew: #e8bd6a; --tape: #f6e6c2; --name: #641021; --felt: #2a0910; --thread: #ffe9ce; --shade: 14 5 14;
-  --fur: #0f272d; --key: #e8bd6a; --key-ink: #2a0910; --low: #6d2432; --low-ink: #fff0dd; --done: #ffffff; --todo: #ffeccb; --mark: #ffe9ce; --card: 14px; --patch: 25px;
+  --fur: #0f272d; --key: #e8bd6a; --key-ink: #2a0910; --low: #6d2432; --low-ink: #fff0dd; --done: #c4122f; --todo: #4b0f1b; --mark: #ffe9ce; --card: 14px; --patch: 25px;
 }
 /* what the heat camera shows on its screen */
 [data-world="heat"] {
@@ -49,7 +49,7 @@
 /* a pass for behind the stage */
 [data-world="sequins"] {
   --ink: #17111f; --soft: #584e66; --satin: #fcfaff; --edge: #cdc1e4; --sew: #6f35e0; --tape: #17111f; --name: #ffe27a; --felt: #17111f; --thread: #fcfaff; --shade: 8 3 22;
-  --fur: #1c1a3a; --key: #ff6b9c; --key-ink: #2c0414; --low: #e6def6; --low-ink: #17111f; --done: #ffffff; --todo: #e6dcff; --mark: #fcfaff; --card: 20px; --patch: 25px;
+  --fur: #1c1a3a; --key: #ff6b9c; --key-ink: #2c0414; --low: #e6def6; --low-ink: #17111f; --done: #ffffff; --todo: #e6dcff; --mark: #fcfaff; --here: #ff6b9c; --card: 20px; --patch: 25px;
 }
 [data-night] {
   --ink: #f6ead4; --soft: #b9bbd9; --satin: #161c42; --sheen: rgb(42 51 104 / .8); --edge: #3a4684; --sew: #8f9be0; --tape: #232c60; --name: #ffc98f; --felt: #0b1030; --thread: #fff0d8; --shade: 2 4 20;
@@ -93,10 +93,11 @@ button, a { touch-action: manipulation; }
 .wordmark { display: block; height: 32px; fill: none; stroke-width: 4.600; stroke-linecap: round; stroke-dasharray: 5.400 5.200; }
 .wordmark .sh { stroke: rgb(var(--shade) / .55); transform: translateY(1.800px); }
 .wordmark .th { stroke: var(--mark); }
+.wordmark g { transition: stroke .2s .3s; } /* a new place gets up here later than to the labels */
 .tags { display: flex; gap: 8px; }
 .tagbtn { position: relative; display: grid; place-items: center; min-height: 44px; padding: 0 16px; border-radius: min(var(--patch), 12px); font: 650 15px/1 var(--body); text-decoration: none; background: url("/felt.png"), var(--felt); color: var(--thread); box-shadow: 0 2px 5px rgb(var(--shade) / .5); transition: transform .12s var(--out); }
 .tagbtn:active { transform: scale(.94); }
-.tagbtn[aria-current] { text-decoration: underline 2px var(--sew); text-underline-offset: 6px; }
+.tagbtn[aria-current] { text-decoration: underline 2px var(--here, var(--sew)); text-underline-offset: 6px; }
 .tagbtn em { top: -3px; right: -3px; }
 
 /* the satin care label: sewn on along its top edge, hanging free below */
@@ -145,7 +146,7 @@ button, a { touch-action: manipulation; }
 @media (hover: hover) and (pointer: fine) { .btn:hover, .tagbtn:hover { filter: brightness(1.18); } .btn.quiet:hover { filter: brightness(1.05); } }
 
 /* --- the place to press, and the stitches you sew by holding --- */
-.pad { position: relative; width: min(84vw, 350px, max(216px, 100vh - 454px)); width: min(84vw, 350px, max(216px, 100svh - 454px)); aspect-ratio: 1; align-self: center; }
+.pad { position: relative; width: min(84vw, 350px, max(190px, 100vh - 454px)); width: min(84vw, 350px, max(190px, 100svh - 454px)); aspect-ratio: 1; align-self: center; }
 .press { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 50%; background: none; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .press[aria-disabled] { cursor: default; }
 .press:focus-visible { outline-offset: -2px; border-radius: 50%; }
@@ -157,7 +158,7 @@ button, a { touch-action: manipulation; }
 @keyframes sew { from { stroke-dashoffset: 16; } }
 
 /* a strip of the same satin, for one quiet line under the hand */
-.strip { max-width: min(100%, 440px); padding: 9px 16px; text-align: center; font-size: 15px; color: var(--ink); background: repeating-linear-gradient(0deg, rgb(var(--shade) / .035) 0 1px, transparent 1px 3px), var(--satin); border-radius: 3px; box-shadow: 0 1px 1px rgb(var(--shade) / .4), 0 6px 12px -6px rgb(var(--shade) / .6); }
+.strip { max-width: min(100%, 440px); padding: 9px 16px; text-align: center; text-wrap: balance; font-size: 15px; color: var(--ink); background: repeating-linear-gradient(0deg, rgb(var(--shade) / .035) 0 1px, transparent 1px 3px), var(--satin); border-radius: 3px; box-shadow: 0 1px 1px rgb(var(--shade) / .4), 0 6px 12px -6px rgb(var(--shade) / .6); }
 .tray { display: grid; gap: 9px; justify-items: center; align-content: end; width: 100%; min-height: 104px; }
 .tray .row { margin: 0; }
 
@@ -174,7 +175,7 @@ button, a { touch-action: manipulation; }
 .ribbon em, .tagbtn em { position: absolute; width: 11px; height: 11px; border-radius: 50%; background: #e0263c; box-shadow: 0 0 0 2px #fff; overflow: hidden; text-indent: 20px; white-space: nowrap; animation: knot .4s var(--out); }
 .ribbon a:has(em) { opacity: 1; }
 @keyframes knot { from { transform: scale(0); } }
-.ribbon a[aria-current] span { box-shadow: 0 3px 0 -0.500px var(--sew); }
+.ribbon a[aria-current] span { box-shadow: 0 3px 0 -0.500px var(--here, var(--sew)); }
 
 @media (max-height: 690px) { .label { min-height: 132px; padding-top: 20px; } .time { font-size: 74px; } .stage { gap: 8px; } }
 @media (min-width: 900px) and (min-height: 760px) { .say { font-size: 40px; } .label { width: 500px; } .pad { width: min(400px, 44svh); } }
@@ -182,6 +183,7 @@ button, a { touch-action: manipulation; }
 @media (orientation: landscape) and (max-height: 540px) {
   .stage { grid-template: auto 1fr auto / minmax(0, 1fr) auto; column-gap: 28px; }
   .top { grid-column: 1 / -1; } .stage > .label { align-self: center; justify-self: end; min-height: 108px; padding: 20px 20px 13px; } .tray { min-height: 0; }
+  .words.strip { padding: 5px 12px; } .words button { min-height: 35px; }
   .pad { grid-area: 2 / 2 / 4 / 3; width: min(66svh, 42vw); } .stage > .sky { grid-area: 2 / 2 / 4 / 3; width: 52vw; min-height: 0; }
 }
 .stage.long { grid-template: auto auto / minmax(0, 1fr); align-content: start; }
@@ -196,7 +198,10 @@ button, a { touch-action: manipulation; }
 .words button[aria-pressed="true"] { color: var(--name); background: repeating-linear-gradient(90deg, rgb(var(--shade) / .05) 0 1px, transparent 1px 3px), var(--tape); box-shadow: 0 0 0 1px rgb(var(--shade) / .1), 0 1px 3px rgb(var(--shade) / .34); }
 
 /* felt sewn to the bottom of the fur: scroll down to it */
-.stage.peek { min-height: calc(100vh - var(--tabs) - 66px); min-height: calc(100svh - var(--tabs) - 66px); padding-bottom: 14px; }
+.stage.peek { min-height: calc(100vh - var(--tabs) - 76px); min-height: calc(100svh - var(--tabs) - 76px); padding-bottom: 14px; }
+.peek .pad { width: min(84vw, 350px, max(190px, 100vh - 536px)); width: min(84vw, 350px, max(190px, 100svh - 536px)); }
+@media (min-width: 900px) and (min-height: 760px) { .peek .pad { width: min(360px, 40svh); } }
+@media (orientation: landscape) and (max-height: 540px) { .peek .pad { width: min(66svh, 42vw); } }
 .sheet {
   position: relative; padding: 25px max(20px, env(safe-area-inset-right, 0px)) calc(var(--tabs) + 34px) max(20px, env(safe-area-inset-left, 0px)); display: grid; gap: 18px; justify-items: center; text-align: center;
   background: var(--seam) 0 8px repeat-x, url("/felt.png"), #f0cfa9; box-shadow: 0 -5px 14px rgb(var(--shade) / .5), inset 0 1px 0 #ffe9cf;
@@ -307,20 +312,22 @@ label.set { cursor: pointer; }
 
 /* torn along the top and the bottom */
 [data-world="sand"] .stage > .label { rotate: -.7deg; }
-[data-world="sand"] .label::before, [data-world="sand"] .label::after { content: ""; inset: -6px 0 auto; height: 7px; border: 0; border-radius: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 7' preserveAspectRatio='none'%3E%3Cpath d='M0 7V4L9 2L17 4L26 1L38 3L45 2L57 5L66 2L79 3L88 0L99 3L112 2L121 4L133 1L141 3L155 2L164 5L176 2L187 3L196 1L208 4L220 3V7Z' fill='%23f9ebca'/%3E%3C/svg%3E") 0 0 / 220px 7px repeat-x; }
+[data-world="sand"] .label::before, [data-world="sand"] .label::after { content: ""; inset: -6px 0 auto; height: 7px; border: 0; border-radius: 0; background: var(--satin); --torn: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 220 7' preserveAspectRatio='none'%3E%3Cpath d='M0 7V4L9 2L17 4L26 1L38 3L45 2L57 5L66 2L79 3L88 0L99 3L112 2L121 4L133 1L141 3L155 2L164 5L176 2L187 3L196 1L208 4L220 3V7Z'/%3E%3C/svg%3E") 0 0 / 220px 7px repeat-x; -webkit-mask: var(--torn); mask: var(--torn); }
 [data-world="sand"] .label::after { inset: auto 0 -6px; rotate: 180deg; }
 
 /* four screws */
 [data-world="cave"] .label::after { content: ""; inset: 15px; background: conic-gradient(from 0deg, #0000 0 100%), radial-gradient(circle at 4px 4px, #a98b63 3px, #0000 3.500px), radial-gradient(circle at calc(100% - 4px) 4px, #a98b63 3px, #0000 3.500px), radial-gradient(circle at 4px calc(100% - 4px), #a98b63 3px, #0000 3.500px), radial-gradient(circle at calc(100% - 4px) calc(100% - 4px), #a98b63 3px, #0000 3.500px); }
-[data-world="cave"] .thread { filter: none; }
+[data-world="cave"] .thread { filter: drop-shadow(0 0 1.500px rgb(var(--shade) / .8)); }
 
 /* deep lacquer, with the light of the window on it */
 [data-world="petals"] .label, [data-world="petals"] .strip { background: linear-gradient(168deg, rgb(255 255 255 / .16), #0000 34%), var(--satin); }
 [data-world="petals"] .thread, [data-world="sequins"] .thread { filter: none; }
-:is([data-world="petals"], [data-world="sequins"]) .ring { filter: drop-shadow(0 0 1px rgb(var(--shade))) drop-shadow(0 0 2px rgb(var(--shade))); }
+[data-world="sequins"] .ring { filter: drop-shadow(0 0 1px rgb(var(--shade))) drop-shadow(0 0 2px rgb(var(--shade))); }
+[data-world="petals"] .ring { filter: drop-shadow(0 0 .8px #fff3dc) drop-shadow(0 0 .8px #fff3dc) drop-shadow(0 0 .5px #fff3dc) drop-shadow(0 1px 2px rgb(var(--shade) / .9)); }
 :is([data-world="petals"], [data-world="sequins"]) .home { padding: 5px 12px; border-radius: min(var(--patch), 14px); background: var(--felt); }
 
 /* corners of a viewfinder */
+[data-world="heat"] .ask .label { background: #09091e; }
 [data-world="heat"] .label { box-shadow: none; }
 [data-world="heat"] .label::before { inset: 6px; border: 0; background: linear-gradient(var(--edge) 0 0) 0 0 / 20px 2px, linear-gradient(var(--edge) 0 0) 0 0 / 2px 20px, linear-gradient(var(--edge) 0 0) 100% 0 / 20px 2px, linear-gradient(var(--edge) 0 0) 100% 0 / 2px 20px, linear-gradient(var(--edge) 0 0) 0 100% / 20px 2px, linear-gradient(var(--edge) 0 0) 0 100% / 2px 20px, linear-gradient(var(--edge) 0 0) 100% 100% / 20px 2px, linear-gradient(var(--edge) 0 0) 100% 100% / 2px 20px; background-repeat: no-repeat; }
 [data-world="heat"] .strip { box-shadow: none; }

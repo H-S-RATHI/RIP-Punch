@@ -17,8 +17,8 @@ export const WHERE: Record<World, string> = {
 };
 
 /* Runs in the page before anything is painted: the very first time it's the plush, then every visit starts in a place you
-   haven't seen for the longest. */
-export const FIRST_PLACE = `try{var l=localStorage,W=${JSON.stringify(WORLDS)},s=JSON.parse(l.places||"[]"),w=W[0];if(l.still!=="true"){if(s.length){var f=W.filter(function(x){return s.indexOf(x)<0});if(!f.length){f=W.filter(function(x){return x!==s[s.length-1]});s=[]}w=f[Math.floor(Math.random()*f.length)]}s.push(w);l.places=JSON.stringify(s);if(w!=="fur")document.documentElement.dataset.world=w}}catch(e){}`;
+   haven't seen for the longest. l.places = the places you've seen, the latest last (usePlace adds to it). */
+export const FIRST_PLACE = `try{var l=localStorage,W=${JSON.stringify(WORLDS)},s=JSON.parse(l.places||"[]"),w=W[0],f=W.filter(function(x){return s.indexOf(x)<0});if(l.still!=="true"){if(s.length){f=f.length?f:s.slice(0,3);w=f[Math.floor(Math.random()*f.length)]}l.places=JSON.stringify(s.filter(function(x){return x!==w}).concat(w));if(w!=="fur")document.documentElement.dataset.world=w}}catch(e){}`;
 
 /* the same hold (or match, or night) is the same place for everybody */
 export function groundOf(key: string | number): Ground {
@@ -202,7 +202,7 @@ vec3 world(vec2 p, vec4 f) {
   // the wave: up quickly, back slowly
   float T = uTime / 9.5 + uSeed, up = fract(T), go = up < .32 ? sin(up / .32 * 1.5708) : cos((up - .32) / .68 * 1.5708); go *= go;
   float bend = (textureLod(uNoise, vec2(p.x / 1500., floor(T) * .37), 2.).r - .5) * 150. + (textureLod(uNoise, vec2(p.x / 520., floor(T) * .71), 2.).g - .5) * 40. + (N(p / 140.).r - .5) * 7.;
-  float shore = uRes.y - (112. + 96. * go - bend) * uSize, line = uRes.y - (212. - (textureLod(uNoise, vec2(p.x / 1500., .37), 2.).r - .5) * 130.) * uSize;
+  float sz = uSize * min(1., uRes.y / 720.), shore = uRes.y - (112. + 96. * go - bend) * sz, line = uRes.y - (212. - (textureLod(uNoise, vec2(p.x / 1500., .37), 2.).r - .5) * 130.) * sz;
   float sea = p.y - shore, wet = smoothstep(-60., 30., p.y - line);
   // ripples the wind has left, washed flat where the water has been
   float w = dot(q, vec2(.045, .17)) + (low - .5) * 15. + sin(q.x * .021) * .7; vec2 g = hills(q, 1500., 60.) * 1.4 + vec2(.045, .17) * cos(w) * 1.25 * (1. - wet) * (.45 + .8 * N(q / 700.).g);

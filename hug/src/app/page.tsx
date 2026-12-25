@@ -4,10 +4,10 @@
    the page shows your own hand, and lets you send it to someone or take it back. */
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../components/app";
-import { inPlace, placeOf, usePlace } from "../components/fur";
+import { elsewhere, inPlace, placeOf, usePlace } from "../components/fur";
 import { Btn, Header, Label, Pad, Someone, Tape, useHold } from "../components/ui";
 import { find, matched, Saving, SendOwn, Share, Tell } from "../components/holds";
-import { ago, inWhere, many, secs, set, uuid, where } from "../lib/client";
+import { ago, inWhere, many, secs, set, where } from "../lib/client";
 import { MAX_MS, MIN_MS, type Echo, type News } from "../lib/rules";
 
 const did = { hold: "held on with you", beat: "felt your heartbeat", live: "held your hand", warm: "sent warmth to your light", hug: "took the hug from you" };
@@ -20,14 +20,14 @@ export default function Home() {
   const [early, setEarly] = useState(0);
   const [back, setBack] = useState(false); // you just took your hand back
   const [slow, setSlow] = useState(false);
-  const busy = useRef(false);
+  const next = useRef(""); // the id of the hold you're making, which is also the place your hand will wait in
 
-  const look = async () => { const e = await find(uid, "pool"); if (!busy.current) { setEcho((was) => (e === undefined ? was : e ?? was ?? null)); setSlow(e === undefined); } };
+  const look = async () => { const e = await find(uid, "pool"); if (!hold.grip.held()) { setEcho((was) => (e === undefined ? was : e ?? was ?? null)); setSlow(e === undefined); } };
   useEffect(() => { if (uid) look(); }, [uid]); // eslint-disable-line react-hooks/exhaustive-deps
   // nobody's hand is here (or the connection is frozen): look again now and then, so a stranger's hand appears by itself
   useEffect(() => {
     if (echo || done) return;
-    const t = setInterval(() => { if (document.visibilityState === "visible" && !busy.current) look(); }, echo === null ? 15000 : 9000);
+    const t = setInterval(() => { if (document.visibilityState === "visible" && !hold.grip.held()) look(); }, echo === null ? 15000 : 9000);
     return () => clearInterval(t);
   }, [echo, done]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -35,18 +35,17 @@ export default function Home() {
   const hold = useHold({
     need: echo?.ms ?? MIN_MS,
     ready: !!uid && !done && (!!echo || (echo === null && !rest && !!app.diary)),
-    start: () => { busy.current = true; setEarly(0); setBack(false); app.clearNews(); app.clearSave(); },
-    early: (ms) => { busy.current = false; setEarly(ms); },
+    start: () => { next.current = elsewhere(); setEarly(0); setBack(false); app.clearNews(); app.clearSave(); },
+    early: setEarly,
     done: (ms) => {
-      busy.current = false;
-      const id = uuid(); // the hold's id is also the place your hand waits in
+      const id = next.current;
       setDone({ ms, echo: echo ?? null, id, had: own });
       if (echo) set("matched", [echo.id, ...matched()].slice(0, 80));
       app.send("/api/hold", { ms, echoId: echo?.id }, id);
     },
   });
   const again = () => { setDone(null); setEcho(undefined); setEarly(0); hold.reset(); app.clearSave(); look(); };
-  const takeBack = (id: string) => { setDone(null); setEcho(null); setEarly(0); hold.reset(); setBack(true); app.takeBack(id); };
+  const takeBack = (id: string) => { setDone(null); setEcho(null); setEarly(0); hold.reset(); setBack(true); app.takeBack(id); document.querySelector<HTMLElement>(".press")?.focus({ preventScroll: true }); };
 
   const mine = done && !done.echo ? { id: done.id, ms: done.ms, at: 0 } : rest && !hold.on && !early ? own : undefined;
   usePlace(done?.id ?? echo?.id ?? own?.id);
@@ -99,7 +98,7 @@ export default function Home() {
         prints={done ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: 1, still: true }] : echo || rest ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: 1, still: hold.on }] : echo === null ? [{ shape: "hand", size: 0.7, dx: 0.015, turn: 0.08, depth: 0.45 }] : []}
       />
       <div className="tray">
-        {mine ? <><Tell /><div className="row"><SendOwn id={mine.id!} ms={mine.ms!} /><Btn quiet onClick={() => takeBack(mine.id!)}>Take it back</Btn></div></>
+        {mine ? <>{app.near.hand ? <Btn href="/live">Someone is here right now. Hold hands</Btn> : <Tell />}<div className="row"><SendOwn id={mine.id!} ms={mine.ms!} /><Btn quiet onClick={() => takeBack(mine.id!)}>Take it back</Btn></div></>
           : done ? <><Tell /><div className="row">
             <Share card={{ kind: "hold", ground: placeOf(done.echo!.id), line: "I held on with a stranger in", tape: where(done.echo!), small: `${secs(done.ms)} seconds, together.`, ms: done.ms }} text={`I held on for ${secs(done.ms)} seconds with a stranger ${inWhere(done.echo!)}. #HangInTherePunch`} />
             <Btn quiet onClick={again}>Another hand</Btn></div></>

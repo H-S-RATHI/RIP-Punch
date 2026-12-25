@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   poweredByHeader: false,
   env: { NEXT_PUBLIC_V: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 10) ?? Date.now().toString(36) }, // names this version for the service worker (public/sw.js)
+  experimental: { staleTimes: { static: 86400 } }, // a tab opens from this device for a day, not 5 minutes: on a connection that freezes, asking again left people stuck
   outputFileTracingIncludes: { "/api/**": ["./src/data/towns.tsv"] }, // the town list is read from disk (lib/place.ts)
   headers: async () => process.env.NODE_ENV !== "production" ? [] : [
     { source: "/(.*)", headers: [

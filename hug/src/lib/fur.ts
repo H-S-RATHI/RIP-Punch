@@ -13,7 +13,7 @@ type Live = Mark & { now: number; lit: number; gone?: boolean };
 const CELL = 4; // px per field cell
 const TIERS = [{ gap: 3.7, dpr: 2 }, { gap: 4.1, dpr: 1.5 }, { gap: 4.8, dpr: 1.25 }, { gap: 6, dpr: 0.9 }]; // best to cheapest
 const DAY = ["#481303", "#a03c13", "#e07f45"], NIGHT = ["#04061a", "#121a45", "#33428a"];
-const WAVE = 1150; // ms until a new place has spread over the whole screen
+const WAVE = 1150, LABELS = 260; // ms until a new place has spread over the whole screen, and until it reaches the labels
 
 const VS = `#version 300 es
 precision highp float;
@@ -86,7 +86,7 @@ const CODE = (n: Name) => (n === "strands" ? [VS, FS] : n === "leaves" ? [LEAF_V
 type Prog = { p: WebGLProgram; u?: Record<string, WebGLUniformLocation> };
 
 export class Fur {
-  readonly ok: boolean;
+  ok: boolean; // false: this browser can't draw it
   private gl: WebGL2RenderingContext | null;
   private w = 0; private h = 0; private size = 1; private px = 1;
   private fw = 0; private fh = 0;
@@ -96,7 +96,7 @@ export class Fur {
   private press!: CanvasRenderingContext2D; private shine!: CanvasRenderingContext2D; private blob!: HTMLCanvasElement;
   private progs = new Map<string, Prog>();
   private strands: { vao: WebGLVertexArrayObject; buf: WebGLBuffer; n: number } | null = null;
-  private ground = HOME; private coming: { to: Ground; x: number; y: number; t: number } | null = null;
+  private ground = HOME; private coming: { to: Ground; x: number; y: number; t: number; reach?: () => void } | null = null;
   private marks = new Map<string, Live>();
   private lights: Light[] = [];
   private finger = { x: 0, y: 0, on: 0, now: 0, squeeze: 0, sq: 0 };
@@ -107,18 +107,23 @@ export class Fur {
   private tier: number;
   calm = false; // reduced motion: no movement, just the result
 
-  constructor(private canvas: HTMLCanvasElement, private opt: { still?: boolean; ratio?: number; tier?: number; onTier?: (t: number) => void } = {}) {
+  constructor(private canvas: HTMLCanvasElement, private opt: { first?: World; still?: boolean; ratio?: number; tier?: number; onTier?: (t: number) => void; ready?: () => void; fail?: () => void } = {}) {
     this.tier = Math.min(opt.tier ?? 0, TIERS.length - 1);
     this.gl = canvas.getContext("webgl2", { antialias: false, alpha: false, powerPreference: "low-power", preserveDrawingBuffer: opt.still });
-    this.ok = !!this.gl && this.setup();
+    this.ok = !!this.gl;
+    if (this.ok) this.setup();
     // phones take the graphics chip away from pages in the background now and then: pick up where we were
     canvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); this.sleep(); this.fw = 0; });
-    canvas.addEventListener("webglcontextrestored", () => { const { w, h } = this; this.w = 0; if (this.setup()) this.resize(w, h); });
+    canvas.addEventListener("webglcontextrestored", () => { const { w, h } = this; this.w = 0; this.setup(); this.resize(w, h); });
   }
 
-  private setup(): boolean {
+  private aside: { COMPLETION_STATUS_KHR: number } | null = null; // the browser can say when a program is compiled
+  private begun = false; // the first programs are compiled, and there's something to see
+  private setup() {
     const gl = this.gl!;
-    this.progs.clear(); this.strands = null;
+    this.progs.clear(); this.strands = null; this.begun = false;
+    this.aside = gl.getExtension("KHR_parallel_shader_compile"); // before anything is compiled
+    this.build("noise"); this.prepare(this.opt.first ?? "fur"); // all at once: the chip works on them side by side
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     const texture = (unit: number, wrap: number, min: number) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
@@ -126,13 +131,7 @@ export class Fur {
       for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, wrap]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
       return t;
     };
-    // the clouds, dust and cells the places are made from, drawn once by the graphics chip itself
-    const noise = texture(1, gl.REPEAT, gl.LINEAR_MIPMAP_LINEAR), into = gl.createFramebuffer();
-    gl.texStorage2D(gl.TEXTURE_2D, 9, gl.RGBA8, 256, 256);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, noise, 0);
-    gl.viewport(0, 0, 256, 256);
-    if (this.use("noise")) gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(into); gl.generateMipmap(gl.TEXTURE_2D);
+    this.noise = texture(1, gl.REPEAT, gl.LINEAR_MIPMAP_LINEAR); gl.texStorage2D(gl.TEXTURE_2D, 9, gl.RGBA8, 256, 256);
     texture(0, gl.CLAMP_TO_EDGE, gl.LINEAR);
 
     const small = () => document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
@@ -141,7 +140,18 @@ export class Fur {
     const b = this.blob.getContext("2d")!, g = b.createRadialGradient(32, 32, 0, 32, 32, 32);
     for (let i = 0; i <= 8; i++) g.addColorStop(i / 8, `rgba(255,255,255,${(1 - i / 8) ** 2.4})`);
     b.fillStyle = g; b.fillRect(0, 0, 64, 64);
-    return !!this.use("fur") && !!this.use("strands");
+  }
+  private noise!: WebGLTexture;
+  /* the clouds, dust and cells the places are made from, drawn once by the graphics chip itself */
+  private begin() {
+    const gl = this.gl!, into = gl.createFramebuffer();
+    this.begun = true;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.noise, 0);
+    gl.viewport(0, 0, 256, 256);
+    if (this.use("noise")) gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(into);
+    gl.activeTexture(gl.TEXTURE1); gl.generateMipmap(gl.TEXTURE_2D);
+    gl.viewport(0, 0, this.canvas.width, this.canvas.height);
   }
 
   /* A place's program. Building one takes a moment, so ask for it early: the chip works on it in the background. */
@@ -153,6 +163,11 @@ export class Fur {
     gl.linkProgram(p);
     const made: Prog = { p }; this.progs.set(name, made);
     return made;
+  }
+  /* is a place's program finished? (Just using it would make the whole page wait for it.) */
+  private built(w: World) {
+    const gl = this.gl!, x = this.aside, done = (n: Name) => { const p = this.build(n); return !!p.u || !x || !!gl.getProgramParameter(p.p, x.COMPLETION_STATUS_KHR); };
+    return (this.begun || done("noise")) && done(w) && (w !== "petals" || done("leaves")) && (w !== "fur" || done("strands"));
   }
   /* switch to a program and tell it everything it asks for; false = this phone can't run it */
   private use(name: Name, seed = 0, wave = [0, 0, 0, 0]): boolean {
@@ -240,17 +255,24 @@ export class Fur {
   }
 
   /* --- what the pages tell the ground --- */
-  /* turn into another place: at once, or spreading out from (x, y) */
-  go(to: Ground, x?: number, y = 0) {
+  /* turn into another place: at once, or spreading out from (x, y) as soon as it can be drawn. reach = it's at the labels */
+  go(to: Ground, x?: number, y = 0, reach?: () => void) {
     const was = this.coming?.to ?? this.ground;
-    if (!this.ok || (to.world === was.world && to.seed === was.seed)) return;
+    if (!this.ok || (to.world === was.world && to.seed === was.seed)) return reach?.();
     this.prepare(to.world);
-    this.ground = was; this.coming = x === undefined || this.calm || !this.fw ? null : { to, x, y, t: 0 };
-    if (!this.coming) this.ground = to;
+    if (this.coming?.t) this.ground = was; // still spreading: that one is there now
+    this.coming = x === undefined || this.calm || !this.fw ? null : { to, x, y, t: 0, reach };
+    if (!this.coming) { this.ground = to; reach?.(); }
     this.wake();
   }
   /* it will turn into this one soon: get it ready */
-  prepare(w: World) { if (this.ok) { this.build(w); if (w === "petals") this.build("leaves"); if (w === "fur" && this.fw) this.grow(); } }
+  prepare(w: World) {
+    if (!this.ok) return;
+    if (!this.build(w).u || (w === "fur" && !this.strands?.n)) this.soon = w;
+    if (w === "petals") this.build("leaves");
+    if (w === "fur") this.build("strands");
+  }
+  private soon: World | null = null; // its first drawing is slow: done in a single pixel, before anyone sees it
   mark(key: string, m: Mark | null) {
     const had = this.marks.get(key);
     if (m) this.marks.set(key, had ? Object.assign(had, { glow: 0, turn: 0, flip: false, still: false, gone: false }, m) : { ...m, now: 0, lit: 0 });
@@ -286,6 +308,10 @@ export class Fur {
 
   private frame = (t: number) => {
     this.raf = 0;
+    if (!this.begun) {
+      if (!this.built(this.ground.world)) { this.raf = requestAnimationFrame(this.frame); return; }
+      this.begin(); this.opt.ready?.();
+    }
     const dt = this.last ? t - this.last : 16;
     // only as smooth as it needs to be: 60 while touched or moving, 30 for falling snow, 24 for twinkling and breathing
     const busy = this.finger.on || this.finger.now > 0.01 || t - this.stroked < 3000 || this.moving || this.coming;
@@ -295,7 +321,7 @@ export class Fur {
     const more = busy || !(this.turn++ % 3) ? this.step(Math.min(dt, 60), t) : (this.calm || (this.clock += dt / 1000), true);
     this.paint();
     this.pace(dt, !!busy);
-    if (more || this.lights.length) this.raf = requestAnimationFrame(this.frame);
+    if (this.ok && (more || this.lights.length)) this.raf = requestAnimationFrame(this.frame);
   };
 
   /* too slow for this phone? Fewer strands and pixels, and remember it for next time. */
@@ -316,7 +342,12 @@ export class Fur {
     const { press: c, shine: g, fw, fh, P, Q, SX, SY, T, finger: f } = this, calm = this.calm || this.opt.still, furry = (this.coming?.to ?? this.ground).world === "fur";
     if (!calm) this.clock += dt / 1000;
     let moving = false, breathing = false;
-    if (this.coming && (this.coming.t += dt / WAVE) >= 1) { this.ground = this.coming.to; this.coming = null; }
+    const next = this.coming;
+    if (next && (next.t || this.built(next.to.world))) {
+      next.t += dt / WAVE;
+      if (next.t > LABELS / WAVE) { next.reach?.(); next.reach = undefined; }
+      if (next.t >= 1) { this.ground = next.to; this.coming = null; }
+    }
     for (const x of [c, g]) { x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, fw, fh); x.scale(1 / CELL, 1 / CELL); x.fillStyle = x.strokeStyle = "#fff"; }
     for (const [key, m] of this.marks) {
       // a waiting hand breathes a little, so you can see it's alive and meant to be touched
@@ -340,7 +371,8 @@ export class Fur {
     }
     g.globalCompositeOperation = "source-over"; c.globalAlpha = g.globalAlpha = 1;
 
-    const a = c.getImageData(0, 0, fw, fh).data, b = g.getImageData(0, 0, fw, fh).data, out = this.bytes, N = fw * fh;
+    const shines = this.lights.length > 0 || [...this.marks.values()].some((m) => m.lit > 0.01), N = fw * fh, out = this.bytes;
+    const a = c.getImageData(0, 0, fw, fh).data, b = shines ? g.getImageData(0, 0, fw, fh).data : null;
     const up = calm ? 1 : ease(dt, 45), down = calm ? 1 : ease(dt, 330), fade = calm ? 0 : Math.exp(-dt / 1900), melt = Math.exp(-dt / 6000);
     let change = 0;
     for (let i = 0; i < N; i++) {
@@ -352,16 +384,19 @@ export class Fur {
     }
     if (change > 0.004) moving = true;
     // soften the edge a little, both ways, twice
-    const soft = (src: Float32Array, dst: Float32Array, o: number) => { for (let i = 0; i < N; i++) dst[i] = (src[i] * 2 + (src[i - o] ?? src[i]) + (src[i + o] ?? src[i])) / 4; };
+    const soft = (src: Float32Array, dst: Float32Array, o: number) => {
+      for (let i = 0; i < o; i++) { dst[i] = src[i]; dst[N - 1 - i] = src[N - 1 - i]; }
+      for (let i = o; i < N - o; i++) dst[i] = src[i] * 0.5 + (src[i - o] + src[i + o]) * 0.25;
+    };
     soft(Q, this.G, 1); soft(this.G, Q, fw); soft(Q, this.G, 1); soft(this.G, Q, fw);
     const D = Q, s = 74 * this.size, clamp = (v: number) => (v < -1 ? -1 : v > 1 ? 1 : v), pile = furry ? 1 : 0;
     for (let y = 0, i = 0; y < fh; y++) for (let x = 0; x < fw; x++, i++) {
       let cx = (D[x ? i - 1 : i] - D[x < fw - 1 ? i + 1 : i]) * 1.85 + SX[i] * pile, cy = (D[y ? i - fw : i] - D[y < fh - 1 ? i + fw : i]) * 1.85 + SY[i] * pile;
       if (furry && f.sq > 0.01) {
-        const dx = f.x - (x + 0.5) * CELL, dy = f.y - (y + 0.5) * CELL, d = Math.hypot(dx, dy) || 1;
-        if (d < s) { const k = f.sq * Math.min(1, (1 - d / s) * 2.2); cx = cx * (1 - k) + (dx / d) * k; cy = cy * (1 - k) + (dy / d) * k; }
+        const dx = f.x - (x + 0.5) * CELL, dy = f.y - (y + 0.5) * CELL, q = dx * dx + dy * dy;
+        if (q < s * s) { const d = Math.sqrt(q) || 1, k = f.sq * Math.min(1, (1 - d / s) * 2.2); cx = cx * (1 - k) + (dx / d) * k; cy = cy * (1 - k) + (dy / d) * k; }
       }
-      out[i * 4] = 128 + clamp(cx) * 127; out[i * 4 + 1] = 128 + clamp(cy) * 127; out[i * 4 + 2] = D[i] * 255 * (1 - f.sq * 0.35 * pile); out[i * 4 + 3] = b[i * 4 + 3];
+      out[i * 4] = 128 + clamp(cx) * 127; out[i * 4 + 1] = 128 + clamp(cy) * 127; out[i * 4 + 2] = D[i] * 255 * (1 - f.sq * 0.35 * pile); out[i * 4 + 3] = b ? b[i * 4 + 3] : 0;
     }
     if (this.nightNow !== this.night) { this.nightNow = this.nightNow < 0 || calm ? this.night : this.nightNow + (this.night - this.nightNow) * ease(dt, 260); if (Math.abs(this.night - this.nightNow) < 0.01) this.nightNow = this.night; else moving = true; }
     this.moving = moving;
@@ -372,19 +407,24 @@ export class Fur {
     const gl = this.gl!, c = this.coming;
     gl.activeTexture(gl.TEXTURE0);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.fw, this.fh, 0, gl.RGBA, gl.UNSIGNED_BYTE, this.bytes);
+    if (this.soon && this.built(this.soon)) { gl.enable(gl.SCISSOR_TEST); gl.scissor(0, 0, 1, 1); this.show({ world: this.soon, seed: 0 }); gl.disable(gl.SCISSOR_TEST); this.soon = null; }
     this.show(this.ground);
-    if (!c) return;
+    if (!c?.t) return;
     const wide = 110 * this.size, far = Math.hypot(Math.max(c.x, this.w - c.x), Math.max(c.y, this.h - c.y)) + wide * 1.5;
     this.show(c.to, [c.x, c.y, (1 - (1 - c.t) ** 1.8) * far, wide]);
   }
   private show(g: Ground, wave?: number[]) {
     const gl = this.gl!;
-    if (!this.use(g.world, g.seed, wave)) { if (g.world !== "fur") this.show({ ...HOME }, wave); return; } // this phone can't draw that place: fur, then
+    if (!this.use(g.world, g.seed, wave)) { if (g.world !== "fur") this.show({ ...HOME }, wave); else if (!gl.isContextLost()) { this.ok = false; this.opt.fail?.(); } return; } // this phone can't draw that place: fur, then
     gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (g.world === "petals" && this.use("leaves", g.seed, wave)) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, leaves(this.w, this.h, this.size));
     if (g.world === "fur" && this.use("strands", g.seed, wave)) { const s = this.grow(); gl.bindVertexArray(s.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 14, s.n); }
   }
 
   /* one finished picture (share cards) */
-  still(clock = 0) { this.clock = clock; this.step(16, 0); this.paint(); }
+  async still(clock = 0) {
+    while (!this.built(this.ground.world)) await new Promise((r) => setTimeout(r, 25));
+    this.begin(); this.clock = clock; this.step(16, 0); this.paint();
+    if (!this.ok || this.gl!.isContextLost()) throw new Error("no fur here");
+  }
 }

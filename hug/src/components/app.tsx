@@ -9,7 +9,7 @@ import type { Place } from "../lib/place";
 type Who = { s: number; m: string } | null;
 export type World = { now: number; total: number; hand: Who; heart: Who };
 export type Answer = { ok: boolean; status: number; data: Record<string, unknown> };
-type Item = { url?: string; body: { holdId: string } & Record<string, unknown>; at: number };
+type Item = { url?: string; body: { holdId: string; ms?: number; bpm?: number } & Record<string, unknown>; at: number };
 type Bell = NotificationPermission | "unsupported";
 
 const VAPID = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
@@ -47,6 +47,8 @@ function useProvider() {
   const [skew, setSkew] = useState(0); // how far this device's clock is behind the server's
   const id = useRef(""), townRef = useRef<Town | null>(null), geoWait = useRef<Promise<unknown>>(Promise.resolve());
   const flushing = useRef(false), asking = useRef(new Map<string, (a: Answer) => void>());
+  // when `diary` was asked for, and when it last changed: until it's complete again (a frozen connection), every look asks for all of it
+  const diaryAt = useRef(0), changedAt = useRef(1);
 
   const api = useMemo(() => {
     const pulse = async () => {
@@ -59,18 +61,20 @@ function useProvider() {
       const not = async (w: Who) => !!w && !(await isMine(w.s, w.m, id.current));
       setNear({ hand: await not(d.hand), heart: await not(d.heart) });
     };
-    /* what strangers did for you; all = and your whole diary */
+    /* what strangers did for you; all = and your whole diary. → false when the connection failed */
     const mine = async (all = false) => {
-      if (!id.current) return;
+      if (!id.current) return true;
+      const asked = Date.now(); all ||= diaryAt.current < changedAt.current;
       const off = get("dark", false), r = await call("/api/me", { uid: id.current, town: townRef.current?.id, h: off ? undefined : hourNow(), all }, all ? 2 : 1);
       const d = r?.ok ? await r.json().catch(() => null) : null;
-      if (!d) return;
+      if (!d) return !!r;
       setGuess(d.you); setSkew(d.now - Date.now());
       if (!off) setLight(d.light); // turned off: still remember which one was yours, the shared sky shows it a few seconds longer
-      if (d.diary) setDiary(d.diary);
+      if (d.diary && asked >= changedAt.current) { diaryAt.current = asked; setDiary(d.diary); }
       else setDiary((was) => was && [...(d.news as News[]).filter((h) => !was.some((x) => !x.me && x.at === h.at && x.k === h.k)), ...was]);
       const seen = Number(raw("seen") ?? 0);
       setNews((was) => { const fresh = (d.news as News[]).filter((h) => h.at > seen && !was.some((x) => x.at === h.at)); return fresh.length ? [...fresh, ...was].slice(0, 20) : was; });
+      return true;
     };
 
     /* Send what's in the outbox, patiently: connections from some mobile networks to Hold On freeze for 5-30s at times,
@@ -92,7 +96,11 @@ function useProvider() {
             unqueue(next.body.holdId); // saved, or refused for good (and the server says why)
             fails = 0;
             setSave(r.ok ? { s: outbox().length ? "saving" : "saved" } : { s: "refused", why: String(data.error ?? "This hold couldn't be saved.") });
-            if (!outbox().length) await mine(true); // your diary has it now
+            // your diary has it now: note it here too, in case that can't be fetched right away
+            const { holdId, ms, bpm } = next.body;
+            if (r.ok && data.id === holdId) setDiary((was) => was && [{ k: bpm ? "beat" : "hold", me: 1, id: holdId, ms, bpm, city: "", country: "", at: next.at }, ...was]);
+            changedAt.current = Date.now();
+            if (!outbox().length) await mine();
             done({ ok: r.ok, status: r.status, data });
             continue;
           }
@@ -139,7 +147,7 @@ function useProvider() {
       const now = Date.now(), idle = now - touched, k = idle > 3 * 60e3 ? 3 : 1;
       if (idle > 20 * 60e3) return;
       if (now - lastWorld >= 20e3 * k) { lastWorld = now; api.pulse(); }
-      if (now - lastMine >= 30e3 * k) { api.mine(!lastMine); lastMine = now; }
+      if (now - lastMine >= 30e3 * k) { api.mine(!lastMine).then((ok) => { if (!ok && lastMine === now) lastMine = 1; }); lastMine = now; } // failed: again in 5 seconds
       api.flush();
     };
     const back = () => { touched = Date.now(); lastWorld = lastMine = 0; tick(); };
@@ -185,14 +193,15 @@ function useProvider() {
       setDiary((was) => [...ids.map((x): News => ({ k: "hold", me: 1, id: x, back: 1, city: "", country: "", at: Date.now() })), ...(was ?? [])]);
       return api.send("/api/yours", { back: ids });
     },
-    /* stand in line for a live hold: you're told the moment someone comes */
+    /* stand in line for a live hold: you're told the moment someone comes. You're in it once the server says so. */
     stand: async (heart: boolean, on: boolean) => {
-      const r = await call("/api/live", { uid, kind: heart ? "heart" : "hand", line: on, town: townRef.current?.id });
-      if (r?.ok) setDiary((was) => [{ k: "live", me: 1, line: on ? 1 : 0, ...(heart && { heart: 1 as const }), city: "", country: "", at: Date.now() + skew }, ...(was ?? [])]);
-      return !!r?.ok;
+      const note = () => setDiary((was) => was && [{ k: "live", me: 1, line: on ? 1 : 0, ...(heart && { heart: 1 as const }), city: "", country: "", at: Date.now() + skew }, ...was]);
+      if (!on) note(); // leaving shows right away
+      const { ok } = await api.send("/api/live", { kind: heart ? "heart" : "hand", line: on });
+      if (on && ok) note();
     },
     /* your light in the night sky, on or off */
-    dim: async (off: boolean) => { set("dark", off); setDark(off); if (off) await call("/api/sky", { uid, off }); else await api.mine(); },
+    dim: (off: boolean) => { set("dark", off); setDark(off); if (off) api.send("/api/sky", { off }); else api.mine(); },
     sawNews: () => { if (news.length) { const at = Math.max(...news.map((h) => h.at)); setRaw("seen", String(at)); setSeenAt(at); } }, // it's on the screen: don't show it on the next visit
     clearNews: () => setNews([]),
     clearSave: () => setSave({ s: "" }),
@@ -202,7 +211,7 @@ function useProvider() {
       if (p === "granted") await subscribe(uid).catch(() => {});
     },
     answerLink: (yes: boolean) => {
-      if (yes) { setRaw("uid", link); setUid((id.current = link)); setDiary(null); api.mine(true); }
+      if (yes) { setRaw("uid", link); setUid((id.current = link)); setDiary(null); changedAt.current = Date.now(); api.mine(); }
       setLink("");
     },
   };
