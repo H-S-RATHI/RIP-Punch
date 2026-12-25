@@ -9,8 +9,7 @@ import { Saving, Share } from "../../components/holds";
 import { Btn, Header, Label, Pad, Someone, Tape, useHold } from "../../components/ui";
 import { ago, call, get, isMine, lasted, left, many, n, secs, set } from "../../lib/client";
 import { LAND, MAP } from "../../data/land";
-import { HUG_AGAIN_MS, HUG_LIFE_MS, MAX_MS, type Hug, type PastHug } from "../../lib/rules";
-import type { Stop } from "../api/hug/route";
+import { HUG_AGAIN_MS, HUG_LIFE_MS, MAX_MS, type Hug, type PastHug, type Stop } from "../../lib/rules";
 import type { Place } from "../../lib/place";
 
 type Data = { now: number; hug: Hug | null; tail: Stop[]; past: PastHug[] };
@@ -24,7 +23,7 @@ export default function HugPage() {
   const [held, setMine] = useState<Mine | null>(null); // you've held it here in the last 12 hours
   const [early, setEarly] = useState(0);
   const [with_, setWith] = useState(0); // it's in your arms, since this moment
-  const [gave, setGave] = useState(0); // you gave it back: the shared answer still says it's with you, for a few seconds
+  const [gave, setGave] = useState(""); // you gave it back (its mark): the shared answer still says it's with you, for a few seconds
   const [, tick] = useState(0); // the countdown moves
 
   const load = async () => { const d = await (await call("/api/hug"))?.json().catch(() => null) as Data | null; if (d?.tail) setData(d); };
@@ -37,10 +36,10 @@ export default function HugPage() {
     return () => { clearInterval(a); clearInterval(b); };
   }, []);
 
-  const hug = data?.hug ?? null, now = app.now(), stale = !!gave && hug?.last === gave;
+  const hug = data?.hug ?? null, now = app.now(), stale = !!gave && hug?.m === gave;
   const lives = !!hug && now - hug.last < HUG_LIFE_MS, over = hug ? hug.last + HUG_LIFE_MS - now : 0;
   const mineNow = !!with_ && !stale && lives, before = data?.tail[1]; // whose arms it was in before yours
-  const mine = held ?? (mineNow && with_ + HUG_AGAIN_MS > now ? { until: with_ + HUG_AGAIN_MS, people: hug!.people, from: null } as Mine : null); // it came to you while you held hands live
+  const mine = held && held.until > Date.now() ? held : (mineNow && with_ + HUG_AGAIN_MS > now ? { until: with_ + HUG_AGAIN_MS, people: hug!.people, from: null } as Mine : null); // it came to you while you held hands live
   const keep = (m: Mine) => { setMine(m); set("hugged", m); };
 
   const hold = useHold({
@@ -56,9 +55,9 @@ export default function HugPage() {
     },
   });
   const giveBack = async () => {
-    setGave(hug!.last); setMine(null); set("hugged", null); hold.reset();
+    setGave(hug!.m!); setMine(null); set("hugged", null); hold.reset();
     const a = await app.send("/api/hug", { back: true });
-    if (!a.data.ok) setGave(0); // someone has just taken it
+    if (!a.data.ok) setGave(""); // someone has just taken it
     setTimeout(load, a.data.ok ? 13000 : 0);
   };
   usePlace(data && spotOf(hug, mine?.fresh && !mineNow ? 1 : 0));
@@ -83,7 +82,7 @@ export default function HugPage() {
           ) : early ? (
             <><p className="say">You let go at {secs(early)}.</p><p className="more">The hug needs all 5 seconds. Nothing is lost: take it again.</p></>
           ) : mineNow ? (
-            <><p className="say">The hug is still in your arms.</p><p className="more">{mine ? `You've had it for ${lasted(now - with_)}. No need to hold again: it waits for the next stranger to take it.` : "Nobody has come for 12 hours. Press and hold for 5 seconds to keep it alive."}</p></>
+            <><p className="say">{hug!.back ? "The hug came back to you." : "The hug is still in your arms."}</p><p className="more">{mine ? `${hug!.back ? "The one who took it changed their mind." : `You've had it for ${lasted(now - with_)}.`} No need to hold again: it waits for the next stranger to take it.` : "Nobody has come for 12 hours. Press and hold for 5 seconds to keep it alive."}</p></>
           ) : mine ? (
             <><p className="say">The hug has moved on.</p><p className="more">{lives && hug!.last > mine.until - HUG_AGAIN_MS + 2000 ? <><Someone big at={hug!} /> took it {ago(now - hug!.last)}. </> : ""}You can hold it again in {left(mine.until - Date.now())}.</p></>
           ) : !data ? (

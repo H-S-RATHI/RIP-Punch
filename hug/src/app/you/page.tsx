@@ -50,7 +50,7 @@ export default function Yours() {
             </Item>
           ))}
           {lines.map((l) => <Item key={`${l.heart}`} icon={l.heart ? "heart" : "live"} name={l.heart ? "Your place in line for a heartbeat" : "Your place in line to hold hands"} what={`For ${lasted(now - l.at)} now. We'll tell you when someone comes.`}><Btn quiet onClick={() => app.stand(l.heart, false)}>Leave the line</Btn></Item>)}
-          {hug && <Item icon="hug" name="The world's one hug" what={`In your arms for ${lasted(now - hug.last)}. It breaks in ${left(hug.last + HUG_LIFE_MS - now)} unless someone takes it.`}><Btn quiet onClick={() => { setHug(null); set("hugged", null); app.send("/api/hug", { back: true }); }}>Give it back</Btn></Item>}
+          {hug && <Item icon="hug" name="The world's one hug" what={`${hug.back ? "It came back to you." : `In your arms for ${lasted(now - hug.last)}.`} It breaks in ${left(hug.last + HUG_LIFE_MS - now)} unless someone takes it.`}><Btn quiet onClick={() => { setHug(null); set("hugged", null); app.send("/api/hug", { back: true }); }}>{hug.holds > 1 ? "Give it back" : "Let it go"}</Btn></Item>}
           {light && <Item icon="sky" name="Your light in the night sky" what="On while you're here at night. Anyone who's awake can send it warmth."><Btn quiet onClick={() => app.dim(true)}>Turn it off</Btn></Item>}
         </ul>}
         {hands.length > 1 && <div className="set"><span><b>{many(hands.length, "hand")} of yours are waiting</b>One is enough: from now on, only one waits at a time.</span><Btn onClick={() => back(...hands.map((h) => h.id!))}>Take all back</Btn></div>}
@@ -73,10 +73,10 @@ const Item = ({ icon, name, what, children }: { icon: keyof typeof Icon; name: s
 /* one line of the diary, in words */
 function line(x: News): ReactNode {
   const them = <Someone at={x} />, Them = <Someone at={x} big />;
-  if (!x.me) return x.k === "beat" ? <>{Them} felt your heartbeat.</> : x.k === "warm" ? <>{Them} sent warmth to your light.</> : x.k === "hug" ? <>{Them} took the hug from you.</> : <>{Them} held on with your hand.</>;
+  if (!x.me) return x.k === "beat" ? <>{Them} felt your heartbeat.</> : x.k === "warm" ? <>{Them} sent warmth to your light.</> : x.k === "hug" ? <>{Them} {x.back ? "gave the hug back to you" : "took the hug from you"}.</> : <>{Them} held on with your hand.</>;
   if (x.k === "beat") return <>You felt the heartbeat of {them}{x.bpm ? `, ${x.bpm} beats a minute` : ""}.</>;
   if (x.k === "live") return x.heart ? <>You shared a heartbeat with {them}{x.bpm ? `, theirs at ${x.bpm} a minute` : ""}.</> : <>You held hands with {them}. Their word for you: <b>{x.word}</b></>;
   if (x.k === "warm") return <>You sent warmth to {them}.</>;
-  if (x.k === "hug") return x.back ? <>You gave the hug back{x.city || x.country ? <> to {them}</> : ""}.</> : x.city || x.country ? <>You took the hug from {them}.</> : <>You started a new hug.</>;
+  if (x.k === "hug") return x.back ? (x.city || x.country ? <>You gave the hug back to {them}.</> : <>You let the hug go.</>) : x.city || x.country ? <>You took the hug from {them}.</> : <>You started a new hug.</>;
   return <>You held on with {them}{x.ms ? `, for ${secs(x.ms)} seconds` : ""}.</>;
 }

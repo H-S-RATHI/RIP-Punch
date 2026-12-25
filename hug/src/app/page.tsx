@@ -10,7 +10,8 @@ import { find, matched, Saving, SendOwn, Share, Tell } from "../components/holds
 import { ago, inWhere, many, secs, set, where } from "../lib/client";
 import { MAX_MS, MIN_MS, type Echo, type News } from "../lib/rules";
 
-const did = { hold: "held on with you", beat: "felt your heartbeat", live: "held your hand", warm: "sent warmth to your light", hug: "took the hug from you" };
+const DID = { hold: "held on with you", beat: "felt your heartbeat", live: "held your hand", warm: "sent warmth to your light", hug: "took the hug from you" };
+const did = (h: News) => (h.k === "hug" && h.back ? "gave the hug back to you" : DID[h.k ?? "hold"]);
 
 export default function Home() {
   const app = useApp();
@@ -114,8 +115,8 @@ function NewsList({ news, next }: { news: News[]; next: string }) {
   useEffect(app.sawNews, [news]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <>
-      <p className="say">{news.length === 1 ? `Someone ${did[news[0].k ?? "hold"]}.` : `${news.length} strangers were here for you.`}</p>
-      <ul className="tapes">{news.slice(0, 3).map((h) => <li key={`${h.at}${h.k}`}><Tape at={h} /><span className="note">{news.length > 1 && `${did[h.k ?? "hold"]}, `}{ago(app.now() - h.at)}</span></li>)}</ul>
+      <p className="say">{news.length === 1 ? `Someone ${did(news[0])}.` : `${news.length} strangers were here for you.`}</p>
+      <ul className="tapes">{news.slice(0, 3).map((h) => <li key={`${h.at}${h.k}`}><Tape at={h} /><span className="note">{news.length > 1 && `${did(h)}, `}{ago(app.now() - h.at)}</span></li>)}</ul>
       <p className="more">{next}</p>
     </>
   );

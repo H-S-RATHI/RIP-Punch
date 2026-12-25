@@ -6,9 +6,7 @@ import { redis, parseAll } from "../../../lib/redis.ts";
 import { bad, json, mark, read, route, shared, UUID } from "../../../lib/server.ts";
 import { pub, spot } from "../../../lib/place.ts";
 import { giveBack, pass, toHug } from "../../../lib/hug.ts";
-import { HUG_AGAIN_MS, MAX_MS, SLACK_MS, type PastHug } from "../../../lib/rules.ts";
-
-export type Stop = [city: string, country: string, lat: number | null, lon: number | null, at: number];
+import { HUG_AGAIN_MS, MAX_MS, SLACK_MS, type PastHug, type Stop } from "../../../lib/rules.ts";
 
 export const GET = route(() => shared("hug", async () => {
   const [raw, tail, past] = await redis(["HGETALL", "hug"], ["LRANGE", "hug:tail", 0, 59], ["LRANGE", "hug:past", 0, 9]);

@@ -303,10 +303,15 @@ test("the unbroken hug", async () => {
   // still with B? Only B's own browser can tell, and only B can give it back
   assert.equal(g.hug.m, mark(g.hug.last, B));
   assert.equal((await POST(hug, { uid: A, back: true })).ok, false);
+  const { last } = g.hug;
   assert.equal((await POST(hug, { uid: B, back: true })).ok, true);
+  assert.equal((await POST(hug, { uid: B, back: true })).ok, true, "a retry on a slow connection is fine");
   g = await GET(hug);
   assert.deepEqual([g.hug.people, g.hug.lands, g.hug.holds, g.hug.city, g.tail.length], [1, 1, 1, "Ichikawa", 1], "as if B had never held it");
-  assert.equal(g.hug.m, mark(g.hug.last, A));
+  assert.equal(g.hug.last, last, "but its 24 hours go on from B's hold: giving it back never breaks it");
+  assert.deepEqual([g.hug.m, g.hug.back], [mark(last, A), 1]);
+  const [told] = (await POST(me, { uid: A })).news;
+  assert.deepEqual([told.k, told.back, told.city], ["hug", 1, "Lagos"], "A is told it came back");
   assert.deepEqual((await POST(hug, { uid: B, holdId: id(), ms: 5000 })).from, { city: "Ichikawa", country: "JP" }, "and B can take it again");
   g = await GET(hug);
 
@@ -324,6 +329,17 @@ test("the unbroken hug", async () => {
   assert.deepEqual([g.hug, g.tail], [null, []]);
   assert.equal((await POST(hug, { uid: S, holdId: id(), ms: 5000 })).people, 1);
   assert.deepEqual((await GET(hug)).past, [], "a hug nobody held isn't remembered as broken");
+  // it came back to somebody who doesn't want it either
+  const [T, U] = [id(), id()];
+  await POST(hug, { uid: T, holdId: id(), ms: 5000, town: 1 }); await POST(hug, { uid: U, holdId: id(), ms: 5000, town: 1 });
+  assert.deepEqual([(await POST(hug, { uid: U, back: true })).ok, (await POST(hug, { uid: T, back: true })).ok], [true, true]);
+  g = await GET(hug);
+  assert.deepEqual([g.hug.people, g.hug.lands, g.hug.holds, g.hug.city, g.tail.length], [1, 1, 1, "Lagos", 1], "then it's with the one before them");
+  // a hug from before the notes of who had it (`was`) were kept
+  for (const k of ["hug", "hug:tail", "hug:2:who", "hug:2:lands", "hug:new:1", "hug:new:2", "hug:new:3"]) db.delete(k);
+  await POST(hug, { uid: U, holdId: id(), ms: 5000 }); (db.get("hug") as Map<string, string>).delete("was");
+  assert.equal((await POST(hug, { uid: U, back: true })).ok, true);
+  assert.equal((await GET(hug)).hug, null);
   db.clear(); keep.forEach((v, k) => db.set(k, v));
 
   // nobody for 24 hours: it breaks, and the next person starts a new one

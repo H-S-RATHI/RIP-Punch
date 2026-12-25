@@ -17,7 +17,7 @@ export const WORDS = ["hope", "love", "peace", "courage", "home", "joy", "calm",
 
 /* One line of your diary (kept on the server until you haven't been here for a month). Without `me` a stranger did it, for
    you; with `me` you did it yourself. id = one of the hands (or heartbeats) you left here: with `me` it's the moment you
-   left it, or took it back (`back`); without, the moment a stranger held on with it. line = you stood in line for a live
+   left it, or took it back (`back`); without, the moment a stranger held on with it. A hug with `back` was given back. line = you stood in line for a live
    hold (1) or left the line (0). */
 export type News = { k?: "hold" | "beat" | "live" | "warm" | "hug"; me?: 1; id?: string; back?: 1; line?: 0 | 1; heart?: 1; city: string; country: string; ms?: number; bpm?: number; word?: string; at: number };
 
@@ -34,5 +34,7 @@ export function inLine(diary: News[], heart: boolean, now: number) {
 /* a stranger's saved hold; m = the salted mark its maker's own browser recognises; bpm = it carries a heartbeat; free =
    nobody has held on with it yet */
 export type Echo = { id: string; city: string; country: string; ms: number; at: number; m: string; bpm?: number; free?: 1 };
-export type Hug = { n: number; start: number; last: number; people: number; lands: number; holds: number; city: string; country: string; m?: string };
+/* back = the one who took it from them gave it back */
+export type Hug = { n: number; start: number; last: number; people: number; lands: number; holds: number; city: string; country: string; m?: string; back?: 1 };
+export type Stop = [city: string, country: string, lat: number | null, lon: number | null, at: number]; // a town it has been in
 export type PastHug = { n: number; start: number; end: number; people: number; lands: number };
